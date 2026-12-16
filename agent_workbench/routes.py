@@ -60,6 +60,9 @@ def install(app, *, current_user, origin, config, engine, resolve=None, prefix="
     async def turn(path:str, request:Request, user=Depends(check)):
         if not re.fullmatch(r"info|agent/default/(run|connect|stop/[a-zA-Z0-9_-]+)",path):
             raise HTTPException(404)
+        # Never silently turn an obsolete wait-for-page request into a direct write.
+        if "x-workbench-follow" in request.headers or "x-gdw-follow" in request.headers:
+            raise HTTPException(409, "Reload the client before starting a new turn")
         reference = None
         if path == "agent/default/run":
             raw = request.headers.get("X-Workbench-Reference")

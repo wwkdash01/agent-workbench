@@ -103,6 +103,9 @@ def test_restart_and_reference(config,tmp_path,monkeypatch):
             assert json.loads(result.json()["result"]["content"][0]["text"])==review
             first=turn()
             headers={**origin,"X-Workbench-Reference":ref,"X-Workbench-Follow":"non1:"+str(uuid4())}
+            assert c.post(path+"run",json=first,headers=headers).status_code == 409
+            assert not calls
+            del headers["X-Workbench-Follow"]
             assert "Checked 1" in c.post(path+"run",json=first,headers=headers).text
             assert "follow" not in calls[0][1]  # stale clients cannot select a page
             assert calls[0][0]["context"]
