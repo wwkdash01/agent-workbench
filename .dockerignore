@@ -1,0 +1,11 @@
+*
+!requirements.txt
+!frontend
+frontend/*
+!frontend/package*.json
+!frontend/index.html
+!frontend/src
+!frontend/src/**
+!workbench
+workbench/*
+!workbench/*.py
