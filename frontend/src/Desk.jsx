@@ -61,7 +61,7 @@ function Review({enabled}) {
   return <article className="review">
     <h2>核查单</h2>
     <ActionForm fields={fields} submitLabel="保存核查单" onSubmit={save}
-      validate={v=>v.title.length>120?{title:'最多 120 字'}:{}} readback={()=>{}}
+      validate={v=>v.title.length>120?{title:'最多 120 字'}:{}}
       actions={[{key:'read',label:'读取记录',disabled:!saved&&!key.current,onClick:load}]}/>
     <p role="status">{notice}</p>
     {saved && <div><strong>{saved.title}</strong> · {saved.focus==='quality'?'质量':'数量'}

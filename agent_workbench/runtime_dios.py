@@ -72,7 +72,7 @@ class DiOS:
         ):
             raise ValueError("incomplete DiOS credentials")
 
-    def _headers(self, subject, thread, run, *, action=None, follow=None):
+    def _headers(self, subject, thread, run, *, action=None):
         cfg = self.cfg
         now = int(time.time())
         claims = dict(iss=cfg["issuer"], aud=cfg["audience"], sub=subject,
@@ -80,16 +80,14 @@ class DiOS:
                       run_id=run, iat=now, exp=now+60, jti=str(uuid.uuid4()))
         if action:
             claims["action"] = action
-        if follow:
-            claims["follow"] = follow
         body = _part(dict(alg="ES256", kid=cfg["kid"], typ="JWT")) + "." + _part(claims)
         signature = self.key.sign(body.encode(), ec.ECDSA(hashes.SHA256()))
         raw = b"".join(i.to_bytes(32, "big") for i in utils.decode_dss_signature(signature))
         return {"Accept": "application/json" if action else "text/event-stream",
                 "Authorization": "Bearer " + self.token, "X-User-Assertion": body + "." + _encode(raw)}
 
-    async def run(self, subject, data, follow=None):
-        headers = self._headers(subject, data["threadId"], data["runId"], follow=follow)
+    async def run(self, subject, data):
+        headers = self._headers(subject, data["threadId"], data["runId"])
         async with httpx.AsyncClient(timeout=180, trust_env=False) as client:
             async with client.stream("POST", self.url, json=data, headers=headers) as res:
                 res.raise_for_status()

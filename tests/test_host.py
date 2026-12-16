@@ -104,7 +104,7 @@ def test_restart_and_reference(config,tmp_path,monkeypatch):
             first=turn()
             headers={**origin,"X-Workbench-Reference":ref,"X-Workbench-Follow":"non1:"+str(uuid4())}
             assert "Checked 1" in c.post(path+"run",json=first,headers=headers).text
-            assert calls[0][1]["follow"]["audience"]=="non1"
+            assert "follow" not in calls[0][1]  # stale clients cannot select a page
             assert calls[0][0]["context"]
         with open_host() as c:
             login(c)

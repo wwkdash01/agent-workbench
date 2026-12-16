@@ -76,8 +76,8 @@ python -m pytest -q
 
 - url 填站点源。应用密钥只在后端使用。每轮从登录取 sub，对用户、会话和运行签 ES256。一个应用库绑定一个固定发行方，切换身份域须分库。保持 Runtime、会话表与站点源一致。反代关闭 SSE 缓冲。跨进程重连只读账本。
 - review_token_hashes 仅用于核查单示例。留空不挂载工具。如启用，为每个获准主体登记其独立随机 Bearer 的 SHA-256 小写十六进制摘要，键为 HQIT sub。原值至少 32 个随机字符，交受控网关保管。网关注册 POST /mcp 的 get_review，入参为核查单 UUID 字段 id。服务端复核组资格、已有用户、记录所有权。工具不接受浏览器会话或正文身份。私网限制入口。
-- 启用平台工具连接时设置 connections_enabled。受信同站反代 /workforce、/dios，构建时传 VITE_WORKBENCH_PLATFORM_TABS=1，按需启用 VITE_WORKBENCH_NATIVE_NON1=1。平台按登录主体检查权限。跟随仅适用下一轮明确指定的一个写操作。未配置的页面不接收跟随。其他网页用 VITE_WORKBENCH_PAGES 的 view、title、origin、pathTemplate、openMode 登记。默认 CSP 仅允许同源嵌入，跨站请选择 browser。
-- 页面由 frontend/src/Desk.jsx 注册，示例领域代码在 workbench/example.py。使用 ActionForm 时传入字段、手工提交回调和独立按钮。只有明确跟随才传 intent，按 id 去重并在渲染后回读真实控件。回读只确认内容，业务写入归原工具。观察页面只读资源方结果。保存成功后可以引用，真实记录由后端按当前主体重取。浏览器向 /api/workbench/runtime 提交本轮，历史与后端签名不交给页面组装。
+- 启用平台工具连接时设置 connections_enabled。受信同站反代 /workforce、/dios，构建时传 VITE_WORKBENCH_PLATFORM_TABS=1，按需启用 VITE_WORKBENCH_NATIVE_NON1=1。平台按登录主体检查权限。页面无需适配动画。切换和加载时仅向已登记的 iframe 原始源发送 `{type:"workbench.visibility",visible:boolean}`。接收端必须同时验证 `event.source === window.parent` 与 `event.origin` 等于已配置宿主源，独立窗口忽略消息。此通知不代表授权，宿主不处理页面回传。其他网页用 VITE_WORKBENCH_PAGES 的 view、title、origin、pathTemplate、openMode 登记。默认 CSP 仅允许同源嵌入，跨站请选择 browser。
+- 页面由 frontend/src/Desk.jsx 注册，示例领域代码在 workbench/example.py。使用 ActionForm 时传入字段、手工提交回调和独立按钮。普通网页手动刷新即可核对结果。业务方若要演示真实控件，须自行处理页面同步、校验、接管及服务端提交。保存成功后可以引用，真实记录由后端按当前主体重取。浏览器向 /api/workbench/runtime 提交本轮，历史与后端签名不交给页面组装。
 
 ## 复用和验收
 
@@ -92,3 +92,12 @@ python -m pytest -q
 ```
 
 完整浏览器测试要求 Chrome，PLAYWRIGHT_MODULE 指向已有的 Playwright index.mjs 绝对路径。TEST_DATABASE_URL 只指向隔离测试库。测试使用合成身份源和模型响应，真实浏览器走 FastAPI、签名、MCP HTTP 和 PostgreSQL，验证单轮引用、刷新、重启、越权拒绝和进程退出。替换为正式受信站点后还需验证前台授权、模型选择工具及撤权。
+
+### 普通页面回归（AN12）
+
+使用上述独立测试库、Chrome 和 PLAYWRIGHT_MODULE。运行以下检查，测试代理仅在测试进程中放行同源静态页嵌入。Node 在浏览器外调用 MCP。普通 HTML 页不包含脚本，切换标签保留输入，刷新后才看见写入。
+
+```sh
+(cd frontend && VITE_WORKBENCH_PLATFORM_TABS=1 npm run build && node controls.browser.mjs)
+CHECK_PLAIN_TAB=1 python -m pytest -qs
+```

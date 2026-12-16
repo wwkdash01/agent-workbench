@@ -35,8 +35,24 @@ function copy(url: string) {
     .then(() => message.success('链接已复制'))
     .catch(() => window.prompt('复制链接', url));
 }
-function Outside({ site }: { site: Target }) {
+function Outside({ site, active }: { site: Target; active: boolean }) {
   const [version, reload] = useState(0);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const origin = new URL(site.url).origin;
+  useEffect(() => {
+    const node = frame.current;
+    if (!node) return;
+    const notify = () => node.contentWindow?.postMessage({
+      type: 'workbench.visibility', visible: active && !document.hidden
+    }, origin);
+    notify();
+    node.addEventListener('load', notify);
+    document.addEventListener('visibilitychange', notify);
+    return () => {
+      node.removeEventListener('load', notify);
+      document.removeEventListener('visibilitychange', notify);
+    };
+  }, [active, origin, version]);
   return (
     <section className="aw-external">
       <div>
@@ -54,6 +70,7 @@ function Outside({ site }: { site: Target }) {
       </div>
       {site.embed ? (
         <iframe
+          ref={frame}
           key={version}
           src={site.url}
           title={site.name}
@@ -156,7 +173,7 @@ export default function Workspace({
       navigate(next ? href(next.location) : '/workbench/chat', { replace: true });
     }
   };
-  const follow = (s: Target) => {
+  const openSite = (s: Target) => {
     if (s.embed) go(s.route);
     else window.open(s.url, '_blank', 'noopener,noreferrer');
     setRaw('');
@@ -220,7 +237,7 @@ export default function Workspace({
       </div>
       {open.map((tab) => tab.site ? (
         <div key={tab.id} className="aw-document" hidden={tab.id !== current.id} style={tab.id !== current.id ? {display:'none'} : undefined}>
-          <Outside site={tab.site} />
+          <Outside site={tab.site} active={tab.id === current.id} />
         </div>
       ) : (
         <Activity key={tab.id} mode={tab.id === current.id ? 'visible' : 'hidden'}>
@@ -247,11 +264,11 @@ export default function Workspace({
             </Link>
           ))}
           {['/workforce/work', '/dios/access/grants'].map(platformPage).map(s => s &&
-            <button key={s.route} onClick={() => follow(s)}><GlobalOutlined />{s.name}</button>)}
+            <button key={s.route} onClick={() => openSite(s)}><GlobalOutlined />{s.name}</button>)}
           {sites
             .filter((s) => !s.pathTemplate.includes('{id}'))
             .map((s) => (
-              <button key={s.view} onClick={() => follow(target(s.view, '')!)}>
+              <button key={s.view} onClick={() => openSite(target(s.view, '')!)}>
                 <GlobalOutlined />
                 {s.title}
               </button>
@@ -262,7 +279,7 @@ export default function Workspace({
           placeholder="粘贴已登记网站的完整 URL"
           value={raw}
           onChange={(e) => setRaw(e.target.value)}
-          onSearch={() => (site ? follow(site) : message.warning('地址未登记或参数无效'))}
+          onSearch={() => (site ? openSite(site) : message.warning('地址未登记或参数无效'))}
           enterButton="打开"
         />
         {raw && !site && <p>请使用已登记的网页地址。</p>}

@@ -60,7 +60,7 @@ def install(app, *, current_user, origin, config, engine, resolve=None, prefix="
     async def turn(path:str, request:Request, user=Depends(check)):
         if not re.fullmatch(r"info|agent/default/(run|connect|stop/[a-zA-Z0-9_-]+)",path):
             raise HTTPException(404)
-        reference = follow = None
+        reference = None
         if path == "agent/default/run":
             raw = request.headers.get("X-Workbench-Reference")
             if raw:
@@ -68,8 +68,5 @@ def install(app, *, current_user, origin, config, engine, resolve=None, prefix="
                     raise HTTPException(403)
                 context = await resolve(user, raw)
                 reference = urlsafe_b64encode(json.dumps(context,ensure_ascii=False).encode()).decode()
-            follow = request.headers.get("X-Workbench-Follow")
-            if follow and (not connections or not re.fullmatch(r"(non1|dios):[A-Za-z0-9_-]{16,96}",follow)):
-                raise HTTPException(403)
-        return await runtime().handle(path, request, user["sub"], reference, follow)
+        return await runtime().handle(path, request, user["sub"], reference)
     app.include_router(router)

@@ -99,14 +99,14 @@ class EmbeddedRuntime:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def _execute(self, owner, thread, run, prior, state, prompt, context, follow):
+    async def _execute(self, owner, thread, run, prior, state, prompt, context):
         public = dict(threadId=thread, runId=run, state={}, messages=[prompt], tools=[], context=[])
         data = dict(public, protocolVersion="1.0", context=context, state=state)
 
         async def dispatch(payload, abort):
             successful = await self.store.successful(owner, thread)
             payload["messages"] = closed_messages(prior, successful) + [prompt]
-            async with aclosing(self.dios.run(owner, payload, follow)) as stream:
+            async with aclosing(self.dios.run(owner, payload)) as stream:
                 async for event in stream:
                     yield event
 
@@ -141,7 +141,7 @@ class EmbeddedRuntime:
         except Exception:
             return 502
 
-    async def handle(self, path, request, subject, reference=None, follow=None):
+    async def handle(self, path, request, subject, reference=None):
         if not isinstance(subject, str) or not subject.strip():
             raise HTTPException(403)
         method = request.method
@@ -189,13 +189,10 @@ class EmbeddedRuntime:
         run = _identifier(body.get("runId"))
         prompt = _prompt(body.get("messages"))
         context = json.loads(urlsafe_b64decode(reference)) if reference else []
-        if follow:
-            audience, call = follow.split(":")
-            follow = {"audience": audience, "page_call": call}
         prior, state = await self.store.start(subject, thread, run, prompt, context)
         # The request owns only the subscription. A reload must never rerun a tool.
         task = asyncio.create_task(self._execute(subject, thread, run, prior, state,
-                                                prompt, context, follow))
+                                                prompt, context))
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
         return self._stream(subject, thread, run)

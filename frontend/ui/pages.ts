@@ -71,12 +71,12 @@ export function external(path: string, search: string) {
 // Trusted same-site deployments only. No arbitrary iframe origins or OAuth routes.
 export function platformPage(path: string): Target | undefined {
   if (import.meta.env.VITE_WORKBENCH_PLATFORM_TABS !== '1') return;
-  const work = /^\/workforce\/work(?:\?work_id=([\w-]{1,128})&round=([1-9]\d{0,8})|\?follow=([\w-]{16,96}))?$/.exec(path);
+  const work = /^\/workforce\/work(?:\?work_id=([\w-]{1,128})&round=([1-9]\d{0,8}))?$/.exec(path);
   const run = /^\/dios\/access\/runs\/([\w-]{1,128})$/.exec(path);
-  const agent = /^\/dios\/access\/targets\/([\w-]{1,128})(?:\?follow=[\w-]{16,96})?$/.exec(path);
+  const agent = /^\/dios\/access\/targets\/([\w-]{1,128})$/.exec(path);
   if (!work && !run && !agent && path !== '/dios/access/grants') return;
   const name = work ? (work[1] ? '工作 · ' + work[1].slice(-8) + ' #' + work[2] :
-    work[3] ? '跟随工作 · ' + work[3].slice(-5) : 'No.N1 工作') :
+    'No.N1 工作') :
     run ? '运行 · ' + run[1].slice(-8) : agent ? '配置 · ' + agent[1] : 'DiOS 授权';
   return {name, url: location.origin + path, route: '/workspace/platform' + path, embed: true};
 }

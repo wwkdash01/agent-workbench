@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE);
-const {site,session,enabled}=JSON.parse(readFileSync(0,'utf8'));
+const {site,session,enabled,key}=JSON.parse(readFileSync(0,'utf8'));
 const browser=await chromium.launch({channel:'chrome'});
 const p=await browser.newPage({viewport:{width:1500,height:1020}});
 p.setDefaultTimeout(8500);
@@ -29,6 +29,43 @@ try {
     await box.fill('继续');
     await box.press('Enter');
     await p.getByText('Checked 2',{exact:true}).first().waitFor();
+  }
+  if(key){
+    // Observe the wire from the test only. The plain HTML page has no scripts.
+    await p.addInitScript(()=>{
+      window.visibility=[];
+      addEventListener('message',e=>{
+        if(e.source===parent && e.origin===location.origin && e.data?.type==='workbench.visibility')
+          window.visibility.push(e.data);
+      });
+    });
+    await p.goto(site+'/example');
+    await p.getByLabel('打开工作区').first().click();
+    await p.locator('.aw-picker button').filter({hasText:'No.N1 工作'}).click();
+    const frame=p.frameLocator('.aw-external iframe');
+    await frame.getByText('count=0').waitFor();
+    await frame.locator('input').fill('draft');
+    const child=p.frames().find(f=>f.url()===site+'/workforce/work');
+    const visible=async wanted=>{
+      await child.waitForFunction(v=>window.visibility.at(-1)?.visible===v,wanted);
+      assert.deepEqual(await child.evaluate(()=>window.visibility.at(-1)),
+        {type:'workbench.visibility',visible:wanted});
+    };
+    await visible(true);
+    await p.locator('.aw-tabs a').filter({hasText:'核查单'}).click();
+    await visible(false);
+    await p.locator('.aw-tabs a').filter({hasText:'No.N1 工作'}).click();
+    await visible(true);
+    assert.equal(await frame.locator('input').inputValue(),'draft');
+    // Node process calls MCP outside Chrome. No secret is delivered to the page.
+    const rpc=await fetch(site+'/plain-mcp',{method:'POST',headers:{
+      Authorization:'Bearer '+key,Accept:'application/json, text/event-stream','Content-Type':'application/json'
+    },body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'record',arguments:{}}})});
+    assert.equal((await rpc.json()).result.content[0].text,'saved');
+    await frame.getByText('count=0').waitFor();
+    await p.getByLabel('刷新网页').click();
+    await frame.getByText('count=1').waitFor();
+    console.log('AN12 plain HTML reads=0,1 writes=1 visibility=true,false,true draft preserved');
   }
   assert.deepEqual(errors,[]);
 } catch(e) {

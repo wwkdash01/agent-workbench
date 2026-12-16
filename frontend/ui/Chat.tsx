@@ -1,8 +1,7 @@
 import {useState,useRef,type ReactNode,type ComponentType} from 'react';
 import {CopilotChat,CopilotKitProvider,useAgent} from '@copilotkit/react-core/v2';
 import '@copilotkit/react-core/v2/styles.css';
-import {platformPage} from './pages';
-import {newId,type Selection} from './client';
+import {type Selection} from './client';
 import {useSession,ConversationSettings} from './context';
 import {Conversation} from './Conversation';
 
@@ -20,12 +19,9 @@ export default function Chat(props:Options) {
 }
 
 function Session({fallback,runtimeUrl,headers:auth,tool,suggestions,referenceValue}:Options){
-  const {thread,reference,api,connections,go}=useSession();
-  const [mode,choose]=useState('');
-  const [target,setTarget]=useState('');
+  const {thread,reference,api,connections}=useSession();
   const [busy,setBusy]=useState(false);
   const [status,display]=useState('');
-  const follow=useRef('');
   async function connect(audience:string,op:string){
     if(busy)return;
     if(op==='disconnect'&&!confirm('确认解除该平台的工具授权？'))return;
@@ -42,40 +38,22 @@ function Session({fallback,runtimeUrl,headers:auth,tool,suggestions,referenceVal
   const selection=useRef('');
   const prepare=()=>{
     setError('');
-    follow.current='';
-    if(mode){
-      if(!connections|| (mode==='dios'&&!/^[a-zA-Z0-9_-]{1,128}$/.test(target))){
-        setError('请确认跟随目标和连接权限');return false;
-      }
-      const call=newId();
-      const path=mode==='non1'?'/workforce/work':'/dios/access/targets/'+target;
-      const page=platformPage(path+'?follow='+call);
-      if(!page){setError('未登记跟随页面，本轮未发送');return false}
-      go(page.route);
-      follow.current=mode+':'+call;
-      choose('');
-    }
     selection.current=reference?encodeURIComponent(JSON.stringify(referenceValue?.(reference) ?? reference)):'';
     return true;
   };
   if(failed)return <>{fallback}<button className="aw-quick" onClick={()=>setFailed(false)}>重新连接</button></>;
   return <ConversationSettings.Provider value={{prepare,error,tool,suggestions:suggestions(reference)}}>
     {connections&&<details className="aw-connections">
-      <summary>平台连接 · {mode?'本轮跟随 '+mode:'直接办理'}</summary>
+      <summary>平台连接</summary>
       {['non1','dios'].map(a=><div key={a}>
         <strong>{a==='non1'?'No.N1':'DiOS'}</strong>
         {['status','start','disconnect'].map((op,i)=><button key={op} disabled={busy} onClick={()=>void connect(a,op)}>{['查询','连接','解除'][i]}</button>)}
       </div>)}
       <span role="status">{status}</span>
-      <label>下一轮 <select value={mode} onChange={e=>choose(e.target.value)}>
-        <option value="">直接办理</option><option value="non1">跟随 No.N1 工作</option><option value="dios">跟随 DiOS 配置</option>
-      </select></label>
-      {mode==='dios'&&<input aria-label="目标智能体 ID" placeholder="目标智能体 ID" value={target} onChange={e=>setTarget(e.target.value)}/>}
     </details>}
     <CopilotKitProvider runtimeUrl={runtimeUrl}
       headers={() => {
         const headers:Record<string,string>={...auth?.()};
-        if(follow.current)headers['X-Workbench-Follow']=follow.current;
         if(selection.current)headers['X-Workbench-Reference']=selection.current;
         return headers;
       }}
