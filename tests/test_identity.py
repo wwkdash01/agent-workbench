@@ -52,6 +52,10 @@ class IdP:
         self.overrides = {}
         self.account = {"active": True, "id": "user-a", "displayName": "张三", "groups": [{"value": "app"}]}
         self.status = 200
+        self.info_status = 200
+        self.info_sub = None
+        self.renewals = 0
+        self.revokes = 0
 
     def __call__(self, request):
         if request.url.path == "/jwks":
@@ -59,6 +63,10 @@ class IdP:
             return httpx.Response(200, json={"keys": [dict(jwk, kid="k", use="sig", alg="RS256")]})
         if request.url.path == "/token":
             data = parse_qs(request.content.decode())
+            if data.get("grant_type") == ["refresh_token"]:
+                self.renewals += 1
+                assert data["refresh_token"] == ["fresh"]
+                return httpx.Response(200, json=dict(access_token="new", expires_in=300, refresh_token="fresh"))
             import base64
             verifier = data["code_verifier"][0]
             assert base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=") == self.challenge
@@ -67,7 +75,14 @@ class IdP:
                           iat=now, exp=now+60, nonce=self.nonce)
             claims.update(self.overrides)
             token = jwt.encode(claims, self.key, algorithm="RS256", headers={"kid": "k"})
-            return httpx.Response(200, json={"id_token": token})
+            return httpx.Response(200, json=dict(id_token=token, access_token="initial", expires_in=300, refresh_token="fresh"))
+        if request.url.path == "/userinfo":
+            assert request.headers["authorization"] in ("Bearer initial", "Bearer new")
+            return httpx.Response(self.info_status, json={"sub": self.info_sub or self.account["id"]})
+        if request.url.path == "/revoke":
+            assert parse_qs(request.content.decode())["token"] == ["fresh"]
+            self.revokes += 1
+            return httpx.Response(200)
         assert request.url.path == "/scim/v2/Users/" + self.account["id"]
         assert request.method == "GET"
         return httpx.Response(self.status, json=self.account)
@@ -171,3 +186,44 @@ def test_parallel_and_restart(db):
     users.logout(db, sessions[0])
     assert users.current(db, sessions[0]) is None
     assert users.current(db, sessions[1]) is not None
+
+
+@pytest.mark.parametrize("expired", [True, False])
+def test_global_logout_or_changed_subject(flow, db, expired):
+    c, idp = flow
+    c.get(idp.begin(c))
+    idp.info_status = 503
+    assert c.get("/api/me").status_code == 503
+    idp.info_status = 401 if expired else 200
+    idp.info_sub = "someone-else"
+    assert c.get("/api/me").status_code == 401
+    assert count(db, "app_session") == 0
+    assert count(db) == 1
+
+
+def test_refresh_and_local_sign_out(flow, db, monkeypatch):
+    import time
+    c, idp = flow
+    c.get(idp.begin(c))
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now + 305)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        responses = list(pool.map(lambda _: c.get("/api/me"), range(4)))
+    assert all(r.status_code == 200 for r in responses)
+    assert idp.renewals == 1
+    assert c.post("/auth/logout", headers={"Origin": "https://app.invalid"}).status_code == 200
+    assert idp.revokes == 1
+    assert count(db, "app_session") == 0
+
+
+def test_rotated_credentials_survive_temporary_userinfo_failure(flow, monkeypatch):
+    import time
+    c, idp = flow
+    c.get(idp.begin(c))
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now + 305)
+    idp.info_status = 503
+    assert c.get("/api/me").status_code == 503
+    idp.info_status = 200
+    assert c.get("/api/me").status_code == 200
+    assert idp.renewals == 1

@@ -1,5 +1,9 @@
 import hashlib
 import secrets
+import json
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from typing import Any
 
 import psycopg
@@ -41,10 +45,11 @@ def initialize(dsn: str) -> None:
                 expires_at timestamptz NOT NULL
             )
         """)
+        cur.execute("ALTER TABLE app_session ADD COLUMN IF NOT EXISTS sealed bytea")
         cur.execute("CREATE INDEX IF NOT EXISTS app_session_expires_at_idx ON app_session (expires_at)")
 
 
-def login(dsn: str, issuer: str, sub: str, display_name: str, ttl: int = 3600, previous: str | None = None) -> str:
+def login(dsn: str, issuer: str, sub: str, display_name: str, ttl: int = 3600, previous: str | None = None, *, tokens=None) -> str:
     raw = secrets.token_urlsafe(32)
     with psycopg.connect(dsn) as conn, conn.cursor() as cur:
         cur.execute("DELETE FROM app_session WHERE expires_at <= now() OR key_hash=%s", (_digest(previous or ""),))
@@ -57,9 +62,9 @@ def login(dsn: str, issuer: str, sub: str, display_name: str, ttl: int = 3600, p
         """, (issuer, sub, display_name))
         user_id = cur.fetchone()[0]
         cur.execute("""
-            INSERT INTO app_session (key_hash, user_id, expires_at)
-            VALUES (%s, %s, now() + make_interval(secs => %s))
-        """, (_digest(raw), user_id, ttl))
+            INSERT INTO app_session (key_hash, user_id, expires_at, sealed)
+            VALUES (%s, %s, now() + make_interval(secs => %s), %s)
+        """, (_digest(raw), user_id, ttl, _seal(raw, user_id, tokens) if tokens else None))
     return raw
 
 
@@ -101,3 +106,35 @@ def consume(dsn, state, cookie):
             WHERE state_hash=%s AND cookie_hash=%s AND expires_at>now()
             RETURNING nonce, verifier, destination
         """, (_digest(state), _digest(cookie))).fetchone()
+
+
+def _cipher(raw):
+    # The random session cookie is not stored in PostgreSQL. Domain separation
+    # keeps the lookup digest distinct from the encryption key.
+    return AESGCM(hashlib.sha256(b"workspace.oidc.v1\0" + raw.encode()).digest())
+
+
+def _seal(raw, uid, value):
+    nonce = secrets.token_bytes(12)
+    return nonce + _cipher(raw).encrypt(nonce, json.dumps(value).encode(), str(uid).encode())
+
+
+def session_credentials(dsn, raw, uid, renew=None):
+    """Commit token rotation before any further calls to the provider."""
+    with psycopg.connect(dsn) as conn:
+        row = conn.execute("""
+            SELECT sealed FROM app_session WHERE key_hash=%s AND user_id=%s
+            AND expires_at > now() FOR UPDATE
+        """, (_digest(raw), uid)).fetchone()
+        if not row or not row[0]:
+            return None
+        blob = row[0]
+        try:
+            value = json.loads(_cipher(raw).decrypt(blob[:12], blob[12:], str(uid).encode()))
+        except (InvalidTag, ValueError):
+            return None
+        updated = renew(value) if renew else value
+        if updated is not value:
+            conn.execute("UPDATE app_session SET sealed=%s WHERE key_hash=%s",
+                         (_seal(raw, uid, updated), _digest(raw)))
+        return updated

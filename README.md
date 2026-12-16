@@ -1,4 +1,4 @@
-# Agent Workbench · S1.1 新应用模板
+# Agent Workbench · S1.2 新应用模板
 
 这是可以从空数据库启动的 React、FastAPI 和 PostgreSQL 项目。人类用户通过 HQIT 登录。模板包含当前用户接口和一个默认拒绝的业务操作示例。后续的对话、前台调用和 MCP 由 S1.3 接入。
 
@@ -35,7 +35,7 @@ python -m uvicorn workbench.main:create_app --factory --host 127.0.0.1 --port 80
 4. 移除应用组后在原页面刷新身份。受保护请求被拒，恢复分配后重新登录，用户 ID 保持不变。停用身份同样拒绝。目录不可用时暂停访问，保留用户记录。
 5. 退出应用只注销本地会话。若 HQIT 仍有有效会话，下次进入可复用。切换用户要先退出相应的统一身份会话。
 
-后端保留 5 分钟的一次性登录事务及 1 小时的本地会话。每次受保护请求都复核 HQIT 用户详情。当前仅适配 HQIT 的 RS256、单一受众及账号 ID 等于 sub 的部署。使用固定的 HQIT /authorize、/token、/jwks、/scim/v2 路径。首位用户不会自动成为管理员。退出与撤权都不会删除本地业务历史。
+后端保留 5 分钟的一次性登录事务及 1 小时的本地会话。每次受保护请求复核 HQIT 账号、应用组以及本次登录的 UserInfo。HQIT 统一注销后，下一次请求返回 401。用户在某一应用内退出时只清理本应用会话并尽力撤销本客户端凭据。当前仅适配 HQIT 的 RS256、单一受众及账号 ID 等于 sub 的部署。使用固定的 HQIT /authorize、/token、/jwks、/scim/v2 路径。首位用户不会自动成为管理员。退出与撤权都不会删除本地业务历史。
 
 ## 测试范围
 
@@ -45,3 +45,10 @@ python -m uvicorn workbench.main:create_app --factory --host 127.0.0.1 --port 80
 python -m pip install pytest
 python -m pytest -q
 ```
+
+
+## S1.2 服务端会话
+
+本地会话表新增 sealed 列。访问和刷新凭据通过 AES-GCM 加密，密钥由随机会话 Cookie 独立派生，绑定本地用户 ID。浏览器只持有 HttpOnly 会话 Cookie。并发续期按会话串行处理。无有效会话时请重新登录，目录或 UserInfo 暂时不可用时返回 503 并保留本地记录。切回页面时复核身份。数据库初始化支持重复执行，原测试会话没有对应凭据时须重新登录。
+
+在隔离环境可用两个应用分别登录同一人。退出其中一个，另一个仍可查询。再从 HQIT 退出，直接请求本应用 /api/me 应为 401。撤销应用组时应为 403。撤权后重复访问不会自动重发业务动作。

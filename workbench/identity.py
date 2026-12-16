@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import os
+import time
 import re
 import secrets
 from dataclasses import dataclass, field
@@ -78,7 +79,8 @@ def exchange(client, config, code, attempt):
             "redirect_uri": config.redirect, "code_verifier": attempt["verifier"]})
         if res.status_code == 400:
             raise HTTPException(401, "登录请求无效或已使用")
-        token = res.raise_for_status().json()["id_token"]
+        payload = res.raise_for_status().json()
+        token = payload["id_token"]
         header = jwt.get_unverified_header(token)
         if header.get("alg") != "RS256" or not header.get("kid"):
             raise jwt.InvalidTokenError()
@@ -93,7 +95,7 @@ def exchange(client, config, code, attempt):
                                      "require": ["iss", "sub", "aud", "exp", "iat", "nonce"]})
         if claims["nonce"] != attempt["nonce"] or claims.get("azp", config.client) != config.client:
             raise jwt.InvalidTokenError()
-        return claims["sub"]
+        return claims["sub"], credentials(payload)
     except jwt.PyJWTError:
         raise HTTPException(401, "身份验证未通过") from None
     except (httpx.HTTPError, KeyError, TypeError, AttributeError, ValueError):
@@ -119,3 +121,45 @@ def eligible(client, config, sub):
         return name
     except (httpx.HTTPError, KeyError, TypeError, ValueError):
         raise HTTPException(503, "暂时无法核验应用资格") from None
+
+
+def credentials(payload):
+    access, refresh = payload.get("access_token"), payload.get("refresh_token")
+    ttl = payload.get("expires_in")
+    if not all(isinstance(v, str) and v and v.isascii() for v in (access, refresh)):
+        raise ValueError("Missing HQIT credentials")
+    if type(ttl) is not int or ttl <= 0:
+        raise ValueError("Invalid HQIT lifetime")
+    return {"access": access, "refresh": refresh, "expires": time.time() + ttl}
+
+
+def renew(client, cfg, tokens):
+    try:
+        if tokens["expires"] <= time.time() + 10:
+            response = client.post("/token", auth=basic(cfg.client, cfg.secret), data={
+                "grant_type": "refresh_token", "refresh_token": tokens["refresh"]})
+            if response.status_code == 400 and response.json().get("error") == "invalid_grant":
+                raise HTTPException(401, "统一登录已失效")
+            tokens = credentials(response.raise_for_status().json())
+        return tokens
+    except (httpx.HTTPError, KeyError, TypeError, ValueError, AttributeError):
+        raise HTTPException(503, "暂时无法续期") from None
+
+
+def recheck(client, subject, tokens):
+    """Directory membership and the particular login session are independent."""
+    try:
+        response = client.get("/userinfo", headers={"Authorization": "Bearer " + tokens["access"]})
+        if response.status_code == 401 or response.raise_for_status().json()["sub"] != subject:
+            raise HTTPException(401, "统一登录已失效")
+    except (httpx.HTTPError, KeyError, TypeError, ValueError, AttributeError):
+        raise HTTPException(503, "暂时无法核验登录会话") from None
+
+
+def revoke(client, cfg, tokens):
+    try:
+        client.post("/revoke", auth=basic(cfg.client, cfg.secret),
+                    data={"token": tokens["refresh"]}, timeout=2).raise_for_status()
+        return True
+    except httpx.HTTPError:
+        return False

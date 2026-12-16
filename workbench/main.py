@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import users
-from .identity import Settings, begin, exchange, eligible
+from .identity import Settings, begin, exchange, eligible, recheck, renew, revoke
 
 WEB = Path(__file__).resolve().parent.parent / "frontend/dist"
 
@@ -22,8 +22,13 @@ def current_user(request: Request):
         raise HTTPException(401, "请先登录")
     try:
         user["display_name"] = eligible(request.app.state.hqit, config, user["sub"])
+        client = request.app.state.hqit
+        tokens = users.session_credentials(config.dsn, raw, user["id"], lambda t: renew(client, config, t))
+        if not tokens:
+            raise HTTPException(401, "统一登录已失效")
+        recheck(client, user["sub"], tokens)
     except HTTPException as exc:
-        if exc.status_code == 403:
+        if exc.status_code in (401, 403):
             users.logout(config.dsn, raw)
         raise
     return user
@@ -74,14 +79,14 @@ def create_app(config=None, transport=None):
         if not attempt or not code or request.query_params.get("error"):
             raise HTTPException(401, "登录过期或未完成")
         try:
-            sub = exchange(app.state.hqit, cfg, code, attempt)
+            sub, tokens = exchange(app.state.hqit, cfg, code, attempt)
             name = eligible(app.state.hqit, cfg, sub)
         except HTTPException as exc:
             users.logout(cfg.dsn, request.cookies.get(sid))
             response = RedirectResponse("/?error=" + str(exc.status_code), 303)
             response.delete_cookie(sid, secure=secure)
         else:
-            raw = users.login(cfg.dsn, cfg.issuer, sub, name, previous=request.cookies.get(sid))
+            raw = users.login(cfg.dsn, cfg.issuer, sub, name, previous=request.cookies.get(sid), tokens=tokens)
             response = RedirectResponse(attempt["destination"], 303)
             response.set_cookie(sid, raw, max_age=3600, httponly=True, secure=secure, samesite="lax")
         response.delete_cookie(cookie_name, secure=secure)
@@ -91,7 +96,14 @@ def create_app(config=None, transport=None):
     def logout(request: Request):
         if request.headers.get("origin") != cfg.site:
             raise HTTPException(403, "请求来源无效")
-        users.logout(cfg.dsn, request.cookies.get(sid))
+        raw = request.cookies.get(sid)
+        user = users.current(cfg.dsn, raw)
+        pending = None
+        if user and user["issuer"] == cfg.issuer:
+            pending = users.session_credentials(cfg.dsn, raw, user["id"])
+        users.logout(cfg.dsn, raw)
+        if pending:
+            revoke(app.state.hqit, cfg, pending)
         response = JSONResponse({"signed_out": True})
         response.delete_cookie(sid, secure=secure)
         return response

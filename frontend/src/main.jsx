@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {createRoot} from "react-dom/client";
 import "./theme.css";
 
@@ -19,35 +19,56 @@ function App() {
   const [user, setUser] = useState();
   const [error, setError] = useState("");
   const [check, setCheck] = useState("");
-  async function load() {
+  const sequence = useRef(0);
+  const channel = useRef(null);
+  async function load(initial = false) {
+    const seq = ++sequence.current;
     setCheck("");
     try {
-      const res = await fetch("/api/me");
+      const res = await fetch("/api/me", {cache:"no-store"});
+      const next = res.ok ? await res.json() : null;
+      if (seq !== sequence.current) return;
       if (res.ok) {
-        setUser(await res.json());
+        setUser(next);
         setError("");
       } else {
         setUser(null);
         setError(res.status === 401 ? "" : messages[res.status] || messages[503]);
-        if (res.status === 401 && location.pathname === "/workspace") location.replace("/auth/login");
+        if (initial && res.status === 401 && location.pathname === "/workspace") location.replace("/auth/login");
       }
-    } catch {setUser(null); setError(messages[503]);}
+    } catch {if (seq === sequence.current) {setUser(null); setError(messages[503]);}}
   }
   useEffect(() => {
+    // Share only a recheck signal. Each tab resolves the current user server-side.
+    const bus = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("workbench.session");
+    channel.current = bus;
+    if (bus) {
+      bus.onmessage = () => load();
+      bus.postMessage("check");
+    }
     const code = new URLSearchParams(location.search).get("error");
     if (code && Object.hasOwn(messages, code)) {
       setUser(null);
       setError(messages[code]);
       history.replaceState(null, "", "/");
-    } else load();
+    } else load(true);
     const onShow = e => {if (e.persisted) load();};
     window.addEventListener("pageshow", onShow);
-    return () => window.removeEventListener("pageshow", onShow);
+    const checkVisible = () => { if (!document.hidden && sequence.current) load(); };
+    document.addEventListener("visibilitychange", checkVisible);
+    return () => {
+      bus?.close();
+      channel.current = null;
+      sequence.current++;
+      window.removeEventListener("pageshow", onShow);
+      document.removeEventListener("visibilitychange", checkVisible);
+    };
   }, []);
   async function logout() {
+    sequence.current++;
     try {
       const res = await fetch("/auth/logout", {method:"POST"});
-      if (res.ok) return location.replace("/");
+      if (res.ok) {channel.current?.postMessage("check"); return location.replace("/");}
     } catch {}
     setError("退出未完成，请重试。");
   }
@@ -72,7 +93,7 @@ function App() {
           <p>已通过 HQIT 认证。业务功能按权限开放。</p>
           <dl><dt>应用用户 ID</dt><dd>{user.id}</dd><dt>身份来源</dt><dd>HQIT-IdP</dd></dl>
           <div className="row"><button onClick={restricted}>检查受限操作<Arrow/></button>
-          <button className="light" onClick={load}>刷新身份</button></div>
+          <button className="light" onClick={() => load()}>刷新身份</button></div>
           <div role="status">{check}</div>
         </> : <>
           <p>使用企业账号登录。首次进入时，系统会为你创建应用身份。</p>
