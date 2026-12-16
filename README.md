@@ -1,6 +1,6 @@
-# Agent Workbench · S1.2 新应用模板
+# Agent Workbench · S1.3 / S1.4 新应用模板
 
-这是可以从空数据库启动的 React、FastAPI 和 PostgreSQL 项目。人类用户通过 HQIT 登录。模板包含当前用户接口和一个默认拒绝的业务操作示例。后续的对话、前台调用和 MCP 由 S1.3 接入。
+这是可以从空数据库启动的 React、FastAPI 和 PostgreSQL 项目。人类用户通过 HQIT 登录。模板包含当前用户接口和一个默认拒绝的业务操作示例。进入 /example 可手工保存和读取核查单。启用助手后可引用自己的单据，在同一工作台查看回复。
 
 ## 从空项目开始
 
@@ -52,3 +52,43 @@ python -m pytest -q
 本地会话表新增 sealed 列。访问和刷新凭据通过 AES-GCM 加密，密钥由随机会话 Cookie 独立派生，绑定本地用户 ID。浏览器只持有 HttpOnly 会话 Cookie。并发续期按会话串行处理。无有效会话时请重新登录，目录或 UserInfo 暂时不可用时返回 503 并保留本地记录。切回页面时复核身份。数据库初始化支持重复执行，原测试会话没有对应凭据时须重新登录。
 
 在隔离环境可用两个应用分别登录同一人。退出其中一个，另一个仍可查询。再从 HQIT 退出，直接请求本应用 /api/me 应为 401。撤销应用组时应为 403。撤权后重复访问不会自动重发业务动作。
+
+## 可选的对话和工具接入
+
+登录后打开 /example 或 /workbench/chat。未设置 WORKBENCH_RUNTIME_CONFIG 时保留手工表单。启用时将该环境变量指向后端只读文件，以下为字段示例。应用管理员登记前台、凭据及用户权限后提供真实值。
+
+```json
+{
+  "dios": {
+    "url": "https://dios.example.org",
+    "agent_id": "front",
+    "app_id": "example",
+    "issuer": "example",
+    "audience": "dios",
+    "kid": "example-1",
+    "app_token_file": "/run/secrets/app_token",
+    "private_key_file": "/run/secrets/es256.pem"
+  },
+  "connections_enabled": false,
+  "review_token_hashes": {}
+}
+```
+
+- url 填站点源。应用密钥只在后端使用。每轮从登录取 sub，对用户、会话和运行签 ES256。一个应用库绑定一个固定发行方，切换身份域须分库。保持 Runtime、会话表与站点源一致。反代关闭 SSE 缓冲。跨进程重连只读账本。
+- review_token_hashes 仅用于核查单示例。留空不挂载工具。如启用，为每个获准主体登记其独立随机 Bearer 的 SHA-256 小写十六进制摘要，键为 HQIT sub。原值至少 32 个随机字符，交受控网关保管。网关注册 POST /mcp 的 get_review，入参为核查单 UUID 字段 id。服务端复核组资格、已有用户、记录所有权。工具不接受浏览器会话或正文身份。私网限制入口。
+- 启用平台工具连接时设置 connections_enabled。受信同站反代 /workforce、/dios，构建时传 VITE_WORKBENCH_PLATFORM_TABS=1，按需启用 VITE_WORKBENCH_NATIVE_NON1=1。平台按登录主体检查权限。跟随仅适用下一轮明确指定的一个写操作。未配置的页面不接收跟随。其他网页用 VITE_WORKBENCH_PAGES 的 view、title、origin、pathTemplate、openMode 登记。默认 CSP 仅允许同源嵌入，跨站请选择 browser。
+- 页面由 frontend/src/Desk.jsx 注册，示例领域代码在 workbench/example.py。使用 ActionForm 时传入字段、手工提交回调和独立按钮。只有明确跟随才传 intent，按 id 去重并在渲染后回读真实控件。回读只确认内容，业务写入归原工具。观察页面只读资源方结果。保存成功后可以引用，真实记录由后端按当前主体重取。浏览器向 /api/workbench/runtime 提交本轮，历史与后端签名不交给页面组装。
+
+## 复用和验收
+
+在项目根目录执行以下步骤。导出会覆盖目标中同名公共文件，保留业务适配器。目标应为受控的新目录或干净工作树。Web 宿主使用 frontend/package.json 中的依赖和 React 19，Python 宿主使用 requirements.txt。若已有 FastAPI 生命周期，可分别接入 agent_workbench.routes.install 和 agent_workbench.mcp.mount_mcp。也可以像示例一样只启用对话。关闭时移除配置并重启，保留 PostgreSQL 表和手工入口。
+
+```sh
+python scripts/export.py --ui "$HOST_UI" --python "$HOST_PY"
+python scripts/export.py --ui "$HOST_UI" --python "$HOST_PY" --check
+(cd frontend && npm ci && npm run build)
+python -m pytest -q
+(cd frontend && node controls.browser.mjs)
+```
+
+完整浏览器测试要求 Chrome，PLAYWRIGHT_MODULE 指向已有的 Playwright index.mjs 绝对路径。TEST_DATABASE_URL 只指向隔离测试库。测试使用合成身份源和模型响应，真实浏览器走 FastAPI、签名、MCP HTTP 和 PostgreSQL，验证单轮引用、刷新、重启、越权拒绝和进程退出。替换为正式受信站点后还需验证前台授权、模型选择工具及撤权。

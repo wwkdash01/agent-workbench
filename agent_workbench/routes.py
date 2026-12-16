@@ -1,0 +1,75 @@
+"""Same-origin browser surface. Hosts own authentication and reference resolution."""
+import re
+import json
+from base64 import urlsafe_b64encode
+from contextlib import asynccontextmanager
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from .embedded_runtime import initialize
+
+
+def install(app, *, current_user, origin, config, engine, resolve=None, prefix="/api/workbench"):
+    original = app.router.lifespan_context
+
+    @asynccontextmanager
+    async def lifespan(host):
+        async with original(host) as state:
+            runtime = await initialize(engine, config)
+            host.state.workbench_runtime = runtime
+            try:
+                yield state
+            finally:
+                await runtime.close()
+
+    app.router.lifespan_context = lifespan
+    connections = config.get("connections_enabled") is True
+
+    def check(request: Request, user=Depends(current_user)):
+        if request.method != "GET" and request.headers.get("origin") != origin:
+            raise HTTPException(403)
+        return user
+
+    router = APIRouter(prefix=prefix)
+    runtime = lambda: app.state.workbench_runtime
+
+    @router.get("/capabilities")
+    def capabilities(user=Depends(check)):
+        return {"enabled": resolve is not None, "connections": connections}
+
+    @router.get("/threads")
+    async def threads(request: Request, limit:int=Query(20,ge=1,le=100), offset:int=Query(0,ge=0),
+                      archived:bool=False, user=Depends(check)):
+        path=f"threads?limit={limit}&offset={offset}&archived={str(archived).lower()}"
+        return await runtime().handle(path, request, user["sub"])
+
+    @router.patch("/threads/{thread}")
+    async def change(thread:str, request:Request, user=Depends(check)):
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,256}", thread):
+            raise HTTPException(404)
+        return await runtime().handle("threads/"+thread, request, user["sub"])
+
+    @router.post("/connections/{audience}/{op}")
+    async def connect(audience:Literal["non1","dios"], op:Literal["start","status","disconnect"],
+                      request:Request, user=Depends(check)):
+        if not connections:
+            raise HTTPException(404)
+        return await runtime().handle(f"connections/{audience}/{op}",request,user["sub"])
+
+    @router.api_route("/runtime/{path:path}", methods=["GET","POST"])
+    async def turn(path:str, request:Request, user=Depends(check)):
+        if not re.fullmatch(r"info|agent/default/(run|connect|stop/[a-zA-Z0-9_-]+)",path):
+            raise HTTPException(404)
+        reference = follow = None
+        if path == "agent/default/run":
+            raw = request.headers.get("X-Workbench-Reference")
+            if raw:
+                if not resolve:
+                    raise HTTPException(403)
+                context = await resolve(user, raw)
+                reference = urlsafe_b64encode(json.dumps(context,ensure_ascii=False).encode()).decode()
+            follow = request.headers.get("X-Workbench-Follow")
+            if follow and (not connections or not re.fullmatch(r"(non1|dios):[A-Za-z0-9_-]{16,96}",follow)):
+                raise HTTPException(403)
+        return await runtime().handle(path, request, user["sub"], reference, follow)
+    app.include_router(router)

@@ -2,6 +2,11 @@ import React, { useEffect, useRef, useState } from "react";
 import {createRoot} from "react-dom/client";
 import "./theme.css";
 
+const Desk = React.lazy(()=>import("./Desk"));
+function deskRoute() {
+  const path = location.pathname;
+  return path === '/example' || path === '/workbench/chat' || path.startsWith('/workspace/');
+}
 const messages = {
   401: "本次登录未完成，请重新登录。",
   403: "账号未启用或尚未分配此应用，请联系管理员。",
@@ -29,12 +34,23 @@ function App() {
       const next = res.ok ? await res.json() : null;
       if (seq !== sequence.current) return;
       if (res.ok) {
+        if (initial && location.pathname === '/workspace') {
+          const dest = sessionStorage.getItem('workbench.return');
+          sessionStorage.removeItem('workbench.return');
+          if (dest && (dest === '/example' || dest === '/workbench/chat' || dest.startsWith('/workspace/'))) {
+            const u=new URL(dest,location.origin);
+            if (u.origin === location.origin) history.replaceState(null, '', dest);
+          }
+        }
         setUser(next);
         setError("");
       } else {
         setUser(null);
         setError(res.status === 401 ? "" : messages[res.status] || messages[503]);
-        if (initial && res.status === 401 && location.pathname === "/workspace") location.replace("/auth/login");
+        if (initial && res.status === 401 && (deskRoute() || location.pathname === "/workspace")) {
+          if(deskRoute()) sessionStorage.setItem("workbench.return",location.pathname+location.search);
+          location.replace("/auth/login");
+        }
       }
     } catch {if (seq === sequence.current) {setUser(null); setError(messages[503]);}}
   }
@@ -82,7 +98,10 @@ function App() {
       await load();
     } catch {setCheck("暂时无法核验，请稍后再试。");}
   }
-  return <>
+  if (user && deskRoute()) {
+    return <React.Suspense fallback={<p>正在加载工作台…</p>}><Desk key={user.id} user={user} logout={logout}/></React.Suspense>;
+  }
+  return <div className="identity">
     <header><Mark/>Workbench<span className="divide"/>工作台{user && <button className="quiet" onClick={logout}>退出应用</button>}</header>
     <main>
       <div className="motif" aria-hidden="true">{[0,1,2,3].map(i=><i key={i}/>)}</div>
@@ -92,6 +111,7 @@ function App() {
         {user === undefined ? <p>正在核验登录状态…</p> : user ? <>
           <p>已通过 HQIT 认证。业务功能按权限开放。</p>
           <dl><dt>应用用户 ID</dt><dd>{user.id}</dd><dt>身份来源</dt><dd>HQIT-IdP</dd></dl>
+          <a href="/example">打开工作台<Arrow/></a>
           <div className="row"><button onClick={restricted}>检查受限操作<Arrow/></button>
           <button className="light" onClick={() => load()}>刷新身份</button></div>
           <div role="status">{check}</div>
@@ -103,6 +123,6 @@ function App() {
       </section>
     </main>
     <footer>Agent Workbench<span>HQIT-IdP</span></footer>
-  </>;
+  </div>;
 }
 createRoot(document.getElementById("root")).render(<App/>);

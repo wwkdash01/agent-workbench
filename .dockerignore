@@ -9,3 +9,9 @@ frontend/*
 !workbench
 workbench/*
 !workbench/*.py
+!frontend/vite.config.js
+!frontend/ui
+!frontend/ui/**
+!agent_workbench
+agent_workbench/*
+!agent_workbench/*.py

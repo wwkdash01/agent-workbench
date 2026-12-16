@@ -1,5 +1,7 @@
 """Starter API. Downstream code injects current_user and adds business permissions."""
 import re
+import json
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -8,7 +10,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import users
+from . import users, example
 from .identity import Settings, begin, exchange, eligible, recheck, renew, revoke
 
 WEB = Path(__file__).resolve().parent.parent / "frontend/dist"
@@ -43,12 +45,29 @@ def create_app(config=None, transport=None):
     @asynccontextmanager
     async def lifespan(app):
         users.initialize(cfg.dsn)
+        example.initialize(cfg.dsn)
         with httpx.Client(base_url=cfg.issuer, timeout=5, trust_env=False, transport=transport) as client:
             app.state.hqit = client
-            yield
+            try:
+                yield
+            finally:
+                if engine is not None:
+                    engine.dispose()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.config, app.state.sid = cfg, sid
+
+    engine = None
+    path = os.environ.get("WORKBENCH_RUNTIME_CONFIG")
+    runtime = json.loads(Path(path).read_text()) if path else {}
+    resolve = example.register(app, cfg, current_user, runtime.get("review_token_hashes"))
+    if path:
+        from sqlalchemy import create_engine
+        from agent_workbench.routes import install
+        from psycopg.conninfo import conninfo_to_dict
+        engine = create_engine("postgresql+psycopg2://", connect_args=conninfo_to_dict(cfg.dsn))
+        install(app, current_user=current_user, origin=cfg.site,
+                config=runtime, engine=engine, resolve=resolve)
 
     @app.middleware("http")
     async def headers(request, call_next):
@@ -56,7 +75,7 @@ def create_app(config=None, transport=None):
         response.headers.update({
             "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
             "X-Content-Type-Options": "nosniff",
-            "Content-Security-Policy": "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+            "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
         })
         return response
 
@@ -108,6 +127,10 @@ def create_app(config=None, transport=None):
         response.delete_cookie(sid, secure=secure)
         return response
 
+    @app.get("/api/features")
+    def features(user=Depends(current_user)):
+        return {"assistant": bool(path)}
+
     @app.get("/api/me")
     def me(user=Depends(current_user)):
         return {"id": user["id"], "display_name": user["display_name"]}
@@ -119,6 +142,9 @@ def create_app(config=None, transport=None):
 
     @app.get("/")
     @app.get("/workspace")
+    @app.get("/workbench/{page:path}")
+    @app.get("/workspace/{page:path}")
+    @app.get("/example")
     def index():
         return FileResponse(WEB / "index.html")
 
