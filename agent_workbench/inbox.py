@@ -14,7 +14,7 @@ from uuid import uuid4
 
 import httpx
 from fastapi import Depends, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 
 from .inbox_store import InboxStore
 
@@ -461,6 +461,14 @@ def register(router, app, check, recheck):
     @router.get("/inbox/{item}")
     async def detail(item: str, user=Depends(check)):
         return (await inbox().find(user, item, expanded=True))[1]
+
+    @router.get("/inbox/{item}/artifacts/{artifact_id}")
+    async def artifact(item: str, artifact_id: str, user=Depends(check)):
+        data = await inbox().artifact(user, item, artifact_id)
+        return Response(data, media_type="application/octet-stream", headers={
+            "Content-Disposition": 'attachment; filename="result.bin"',
+            "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+        })
 
     @router.post("/inbox/{item}/{action}")
     async def submit(item: str, action: str, request: Request, user=Depends(check)):

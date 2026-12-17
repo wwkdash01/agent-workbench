@@ -229,6 +229,9 @@ def test_inbox(config, tmp_path, monkeypatch):
 
             monkeypatch.setattr(service.client, "_transport", httpx.MockTransport(binary))
             assert c.portal.call(service.artifact, dict(sub="user-a"), review["id"], "A") == b"OK"
+            download = c.get(base+"/"+review["id"]+"/artifacts/A")
+            assert download.content == b"OK"
+            assert download.headers["content-disposition"].startswith("attachment")
             blob = b"XX"
             with pytest.raises(HTTPException) as exc:
                 c.portal.call(service.artifact, dict(sub="user-a"), review["id"], "A")
