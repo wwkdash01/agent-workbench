@@ -39,3 +39,10 @@ i:nth-child(2){width:650px;opacity:.75}i:nth-child(3){width:840px;opacity:.55}i:
 .review button[type=submit]{color:white;background:#465ce4;border-color:#465ce4;margin-left:0}
 .review button:disabled{opacity:.45;cursor:default}
 .review form span{color:#b33}.review-off{padding:18px}
+.starter-check{max-width:780px;margin:auto;padding:40px 20px}
+.starter-check nav{display:flex;justify-content:space-between}
+.starter-check a{color:#096457}
+.starter-check button{background:#096457;color:white;border:0;padding:11px 18px;border-radius:9px;font:inherit;cursor:pointer;margin-bottom:24px}
+.starter-check article{display:grid;grid-template-columns:2fr 1fr 1fr;align-items:center;gap:6px 12px;border-top:1px solid #dae6e2;padding:16px 0}
+.starter-check article p{grid-column:1/-1;margin:0;color:#546661}
+.starter-check article small{text-align:right}

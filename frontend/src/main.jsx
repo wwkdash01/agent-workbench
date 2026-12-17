@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {createRoot} from "react-dom/client";
 import "./theme.css";
+import Checks from "./Checks";
 
 const Desk = React.lazy(()=>import("./Desk"));
 function deskRoute() {
@@ -98,6 +99,7 @@ function App() {
       await load();
     } catch {setCheck("暂时无法核验，请稍后再试。");}
   }
+  if (user && location.pathname==="/workspace/check") return <Checks key={user.id} user={user}/>;
   if (user && deskRoute()) {
     return <React.Suspense fallback={<p>正在加载工作台…</p>}><Desk key={user.id} user={user} logout={logout}/></React.Suspense>;
   }
@@ -114,6 +116,7 @@ function App() {
           <a href="/example">打开工作台<Arrow/></a>
           <div className="row"><button onClick={restricted}>检查受限操作<Arrow/></button>
           <button className="light" onClick={() => load()}>刷新身份</button></div>
+          <a href="/workspace/check" className="light">接入自检</a>
           <div role="status">{check}</div>
         </> : <>
           <p>使用企业账号登录。首次进入时，系统会为你创建应用身份。</p>

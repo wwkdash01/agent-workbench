@@ -1,4 +1,8 @@
-# Agent Workbench · S1.3 / S1.4 新应用模板
+# Agent Workbench · S2 新应用模板
+
+新应用从 [开发者快速开始](docs/quickstart.md) 进入。使用交付方提供的单文件安装包及 WORKBENCH_CONFIG，参见 [平台运维交接](docs/operations.md)、[MCP 和 Skill](docs/tools.md)、[只读自检](docs/troubleshooting.md)。订阅读取和本人回复共用应用进程。原有环境变量模式仍可用。
+
+交付方在已审阅的提交上执行 `python scripts/package.py /path/to/agent-workbench.pyz`。制品只从 HEAD 提取白名单文件，不包含本地未提交修订、测试及私有配置。以下为旧环境兼容部署和源码仓回归说明。
 
 这是可以从空数据库启动的 React、FastAPI 和 PostgreSQL 项目。人类用户通过 HQIT 登录。模板包含当前用户接口和一个默认拒绝的业务操作示例。进入 /example 可手工保存和读取核查单。启用助手后可引用自己的单据，在同一工作台查看回复。
 

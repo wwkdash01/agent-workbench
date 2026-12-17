@@ -1,0 +1,35 @@
+{
+  "identity": {
+    "site": "https://app.example.org",
+    "issuer": "https://identity.example.org",
+    "group": "example-app",
+    "client": "example-login",
+    "reader": "example-read",
+    "secret_file": "/run/secrets/oidc",
+    "read_secret_file": "/run/secrets/scim",
+    "dsn_file": "/run/secrets/db"
+  },
+  "runtime": {
+    "dios": {
+      "url": "https://service.example.org",
+      "agent_id": "front",
+      "app_id": "example",
+      "issuer": "example",
+      "audience": "dios",
+      "kid": "example-1",
+      "app_token_file": "/run/secrets/app-token",
+      "private_key_file": "/run/secrets/app-key",
+      "authorization_origins": ["https://app.example.org"]
+    },
+    "connections_enabled": true,
+    "inbox": {
+      "url": "https://app.example.org/workforce/api/v1",
+      "token_file": "/run/secrets/changes"
+    }
+  },
+  "diagnostics": {
+    "group": "example-check",
+    "employee": "example-reviewer",
+    "sample": "first-item"
+  }
+}

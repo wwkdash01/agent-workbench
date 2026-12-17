@@ -40,6 +40,13 @@ def test_browser(config,monkeypatch,tmp_path,enabled):
         with peer(tmp_path,monkeypatch,get) as (calls,_):
             if not enabled:
                 monkeypatch.delenv("WORKBENCH_RUNTIME_CONFIG")
+            monkeypatch.setenv("WORKBENCH_CHECK_GROUP",cfg.group)
+            monkeypatch.setenv("WORKBENCH_CHECK_EMPLOYEE","demo")
+            monkeypatch.setenv("WORKBENCH_CHECK_SAMPLE","example")
+            async def check_connection(self,subject,audience,op):
+                assert op=="status"
+                return 200,dict(connected=True)
+            monkeypatch.setattr("agent_workbench.runtime_dios.DiOS.connection",check_connection)
             app=create_app(cfg,httpx.MockTransport(idp))
             plain = enabled and os.getenv("CHECK_PLAIN_TAB") == "1"
             key = secrets.token_hex(32) if plain else ""

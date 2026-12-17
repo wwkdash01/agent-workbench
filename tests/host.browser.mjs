@@ -11,11 +11,28 @@ try {
   p.on('pageerror',e=>errors.push(e.message.slice(0,100)));
   p.on('response',r=>{if(r.status()>=400)errors.push([new URL(r.url()).pathname,r.status()])});
   await p.route('**/*',r=>new URL(r.request().url()).origin===site?r.continue():r.abort());
+  if(enabled) {
+    await p.route('**/workforce/api/v1/**', r=>{
+      assert.equal(r.request().method(),'GET');
+      const body=r.request().url().endsWith('/state')?
+        {access:{dispatch_allowed:false},employees:[{id:'demo'}]}:[{id:'another'}];
+      return r.fulfill({json:body});
+    });
+  }
+  await p.goto(site+'/workspace/check');
+  await p.getByText('运行只读检查').click();
+  await p.getByText('应用数据库',{exact:true}).waitFor();
+  if(enabled) {
+    await p.getByText('缺少输入',{exact:true}).waitFor();
+    await p.getByText('未授权',{exact:true}).waitFor();
+  } else await p.getByText('未启用',{exact:true}).waitFor();
   await p.goto(site+'/example');
   await p.getByLabel('核查对象').fill('A01');
   await p.getByLabel('核查重点').selectOption('quality');
   await p.getByText('保存核查单',{exact:true}).click();
   await p.getByText('核查单已保存',{exact:true}).waitFor();
+  await p.reload();
+  await p.getByText('A01',{exact:true}).first().waitFor();
   await p.getByText('读取记录',{exact:true}).click();
   await p.getByText('已读取记录',{exact:true}).waitFor();
   if(enabled){

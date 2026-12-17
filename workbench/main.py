@@ -1,7 +1,5 @@
 """Starter API. Downstream code injects current_user and adds business permissions."""
 import re
-import json
-import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -10,8 +8,8 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import users, example
-from .identity import Settings, begin, exchange, eligible, recheck, renew, revoke
+from . import users, example, deployment, diagnostics
+from .identity import begin, exchange, eligible, recheck, renew, revoke
 
 WEB = Path(__file__).resolve().parent.parent / "frontend/dist"
 
@@ -37,7 +35,7 @@ def current_user(request: Request):
 
 
 def create_app(config=None, transport=None):
-    cfg = config or Settings.load()
+    cfg, runtime, checks = deployment.load(config)
     secure = cfg.site.startswith("https://")
     prefix = "__Host-" if secure else ""
     sid = prefix + "workbench_session"
@@ -58,10 +56,9 @@ def create_app(config=None, transport=None):
     app.state.config, app.state.sid = cfg, sid
 
     engine = None
-    path = os.environ.get("WORKBENCH_RUNTIME_CONFIG")
-    runtime = json.loads(Path(path).read_text()) if path else {}
+    diagnostics.register(app, cfg, runtime, checks, current_user)
     resolve = example.register(app, cfg, current_user, runtime.get("review_token_hashes"))
-    if path:
+    if runtime:
         from sqlalchemy import create_engine
         from agent_workbench.routes import install
         from psycopg.conninfo import conninfo_to_dict
@@ -132,7 +129,7 @@ def create_app(config=None, transport=None):
 
     @app.get("/api/features")
     def features(user=Depends(current_user)):
-        return {"assistant": bool(path)}
+        return {"assistant": bool(runtime), "check": bool(checks.get("group"))}
 
     @app.get("/api/me")
     def me(user=Depends(current_user)):

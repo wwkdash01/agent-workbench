@@ -33,11 +33,23 @@ function Tool({name,result}) {
   return <div className="wb-tool"><span>{label}</span><small>{status}</small></div>;
 }
 
-function Review({enabled}) {
+function Review({enabled,owner}) {
   const session=React.useContext(SessionContext);
   const [saved,setSaved]=useState(null);
   const [notice,note]=useState('');
   const key = useRef(null);
+  const lastReview='workbench:'+owner+':last-review';
+  useEffect(()=>{
+    const id = sessionStorage.getItem(lastReview);
+    const controller=new AbortController();
+    if(id && /^[a-f0-9-]{36}$/.test(id)) {
+      fetch('/api/reviews/'+id, {signal:controller.signal})
+        .then(r=>r.ok?r.json():null)
+        .then(record=>{if(record && sessionStorage.getItem(lastReview)===id) setSaved(record);})
+        .catch(()=>{});
+    }
+    return ()=>controller.abort();
+  },[lastReview]);
   async function save(values) {
     key.current ??= newId();
     try {
@@ -45,6 +57,7 @@ function Review({enabled}) {
         body:JSON.stringify({...values,id:key.current})});
       if (!res.ok) throw Error();
       setSaved(await res.json());
+      sessionStorage.setItem(lastReview,key.current);
       note('核查单已保存');
       key.current=null;
     } catch {note('保存未确认。请保留原内容，先读取记录。')}
@@ -73,11 +86,11 @@ export default function Desk({user,logout}) {
   const [enabled,enable]=useState();
   useEffect(()=>{fetch('/api/features').then(r=>r.json()).then(d=>enable(d.assistant===true)).catch(()=>enable(false))},[]);
   if (enabled===undefined) return <p>正在加载工作台…</p>;
-  if (!enabled) return <main className="review-off"><a href="/workspace">返回账户</a><Review enabled={false}/></main>;
+  if (!enabled) return <main className="review-off"><a href="/workspace">返回账户</a><Review owner={user.id} enabled={false}/></main>;
   return <BrowserRouter><Shell api={api} allowed={allowed} storage={'workbench:'+user.id}
     entries={entries} brand={small=>small?'W':'Workbench'}
     account={<button onClick={logout}>{user.display_name} · 退出</button>}
-    renderPage={()=> <Review enabled/>} describe={()=>({label:'核查单',id:'review'})}
+    renderPage={()=> <Review owner={user.id} enabled/>} describe={()=>({label:'核查单',id:'review'})}
     chat={<Suspense fallback={<p>正在加载助手…</p>}><Chat runtimeUrl="/api/workbench/runtime"
         tool={Tool} suggestions={()=>[]} fallback={<p>助手暂时不可用</p>}/></Suspense>} team={null}/>
   </BrowserRouter>;
