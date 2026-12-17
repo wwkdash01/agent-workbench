@@ -181,7 +181,12 @@ def test_inbox(config, tmp_path, monkeypatch):
                 "Checked"
                 in c.post("/api/workbench/runtime/agent/default/run", headers=origin, json=turn).text
             )
-            (first,) = c.get(base).json()["items"]
+            for _ in range(50):
+                items=c.get(base).json()["items"]
+                if items:
+                    break
+                time.sleep(.1)
+            (first,) = items
             assert first["kind"] == "question" and first["thread_id"] == thread
             assert first["actions"] == ["reply"] and first["unread"]
             url = base + "/" + first["id"]
@@ -220,6 +225,7 @@ def test_inbox(config, tmp_path, monkeypatch):
             assert c.post(url + "/reply", headers=origin, json=answer).status_code == 404
             assert not writes
             revoked = False
+            assert c.portal.call(service.recheck,work["id"])
             result = c.post(url + "/reply", headers=origin, json=answer).json()
             assert result["receipt_id"] == "receipt" and result["runtime_state"] == "waiting_input"
             assert c.post(url + "/reply", headers=origin, json=answer).status_code == 404

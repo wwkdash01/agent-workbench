@@ -148,11 +148,11 @@ export function useInbox(api: RequestAPI, storage: string, enabled: boolean, ada
     if (!enabled) return;
     const visible = () => { if (!document.hidden) refresh(); };
     document.addEventListener('visibilitychange', visible);
-    // An open drawer may lose access without a new work event.
-    const timer = view !== null ? window.setInterval(visible, 30000) : undefined;
+    window.addEventListener('focus', visible);
+    if (view !== null) refresh();
     return () => {
       document.removeEventListener('visibilitychange', visible);
-      window.clearInterval(timer);
+      window.removeEventListener('focus', visible);
     };
   }, [enabled, view]);
   useEffect(() => {

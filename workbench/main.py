@@ -1,4 +1,5 @@
 """Starter API. Downstream code injects current_user and adds business permissions."""
+import asyncio
 import re
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -66,7 +67,17 @@ def create_app(config=None, transport=None):
         async def authorize_inbox(user, work, references):
             return await example.authorize_inbox(cfg.dsn, user, work, references)
 
-        install(app, inbox_authorize=authorize_inbox, current_user=current_user, origin=cfg.site,
+        async def recipient(source, work_id, references):
+            try:
+                await asyncio.to_thread(eligible, app.state.hqit, cfg, source)
+            except HTTPException as exc:
+                if exc.status_code == 403:
+                    return None
+                raise
+            return source
+
+        install(app, inbox_authorize=authorize_inbox, inbox_recipient=recipient,
+                current_user=current_user, origin=cfg.site,
                 config=runtime, engine=engine, resolve=resolve)
 
     @app.middleware("http")

@@ -66,17 +66,18 @@ def payload(action, body, item):
         raise HTTPException(422, "请选择通过或退回。")
     data = dict(body)
     if action in ("reply", "rework"):
-        data["key"] = "inbox-" + item["id"]
+        data["key"] = "inbox-" + item["id"][:56]
     if action == "reply":
         data["round_number"] = item["round_number"]
     return data
 
 
 class Inbox:
-    def __init__(self, engine, dios, cfg, authorize):
+    def __init__(self, engine, dios, cfg, authorize, recipient=None):
         self.dios = dios
         self.store = InboxStore(engine, dios.cfg["app_id"])
         self.authorize = authorize
+        self.recipient = recipient
         self.watchers = {}
         self.owner = str(uuid4())
         self.slots = asyncio.Semaphore(8)
@@ -107,7 +108,7 @@ class Inbox:
     async def serve(self):
         async with self.client:
             await self.store.initialize()
-            tasks = [asyncio.create_task(fn()) for fn in (self.consume, self.notify)]
+            tasks = [asyncio.create_task(fn()) for fn in (self.consume, self.notify, self.recover)]
             try:
                 yield self
             finally:
@@ -115,6 +116,44 @@ class Inbox:
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
                 await self.store.lease(self.owner, release=True)
+
+    async def select_recipient(self, source, work, references):
+        if self.recipient is None:
+            return source
+        return await self.recipient(source, work, references)
+
+    async def recheck(self, work_id, *, pending_only=False):
+        """Server-side only. Re-evaluate policy and invalidate both sets of sessions."""
+        row = await self.store.source(work_id)
+        if not row or (pending_only and row.pending not in {"check", "binding", "retry"}):
+            return False
+        if not row.subject or not row.intent:
+            return await self.store.assign(row, None, "source")
+        if row.reference_snapshot is None:
+            return await self.store.assign(row, None, "binding")
+        try:
+            recipient = await self.select_recipient(row.subject, row.work_id, row.reference_snapshot)
+        except Exception as exc:
+            log.warning("Recipient check unavailable (%s)", type(exc).__name__)
+            return await self.store.assign(row, None, "retry")
+        if not isinstance(recipient, str) or not recipient.strip() or len(recipient) > 512:
+            return await self.store.assign(row, None, "unassigned")
+        if recipient != row.subject and self.authorize is None:
+            return await self.store.assign(row, None, "denied")
+        return await self.store.assign(row, recipient, None)
+
+    async def revoke(self, subject):
+        """Call after committing a change to application membership."""
+        return await self.store.revoke(subject)
+
+    async def recover(self):
+        while True:
+            try:
+                for work_id in await self.store.due():
+                    await self.recheck(work_id, pending_only=True)
+            except Exception as exc:
+                log.warning("Recipient recovery pending (%s)", type(exc).__name__)
+            await asyncio.sleep(1)
 
     async def consume(self):
         headers = {"Authorization": "Bearer " + self.token}
@@ -133,18 +172,23 @@ class Inbox:
                     try:
                         if (
                             not identifier(event["work_id"])
-                            or not identifier(event["intent_id"])
+                            or (event.get("intent_id") is not None and not identifier(event["intent_id"]))
+                            or (
+                                event.get("subject") is not None
+                                and (not isinstance(event["subject"], str) or len(event["subject"]) > 512)
+                            )
                             or type(event["version"]) is not int
                             or event["version"] < 1
                             or not all(
                                 isinstance(event[k], str) and 0 < len(event[k]) <= 512
-                                for k in ("event_id", "digest", "subject")
+                                for k in ("event_id", "digest")
                             )
                             or event_digest(event) != event["digest"]
                             or not await self.store.ingest(event)
                         ):
                             failed = True
                             continue
+                        await self.recheck(event["work_id"], pending_only=True)
                         receipt = {k: event[k] for k in ("event_id", "digest")}
                         ack = await self.client.post("work-changes/ack", headers=headers, json=receipt)
                         ack.raise_for_status()
@@ -191,6 +235,8 @@ class Inbox:
             iat=now,
             exp=now + 30,
         )
+        if row.source_sub != row.subject:
+            claims["source_sub"] = row.source_sub
         return {"Authorization": "Bearer " + self.dios.sign(claims)}
 
     async def artifact(self, user, item, artifact_id):
@@ -247,6 +293,24 @@ class Inbox:
             raise HTTPException(503, UNKNOWN if body is not None else UNAVAILABLE) from None
 
     async def detail(self, user, row, read, expanded=False):
+        if user["sub"] != row.subject:
+            raise HTTPException(404, MISSING)
+        try:
+            selected = await self.select_recipient(row.source_sub, row.work_id, row.reference_snapshot)
+            if selected != row.subject:
+                await self.recheck(row.work_id)
+                raise HTTPException(404, MISSING)
+            result = await self._detail(user, row, read, expanded)
+        except HTTPException as exc:
+            if exc.status_code in (403, 404):
+                await self.store.assign(row, None, "denied")
+                raise HTTPException(404, MISSING) from None
+            raise
+        if not await self.store.current(row):
+            raise HTTPException(404, MISSING)
+        return result
+
+    async def _detail(self, user, row, read, expanded=False):
         async with self.slots:
             work = (await self.request(row, "work-items/" + row.work_id))["work_item"]
             if work["id"] != row.work_id or work["version"] < row.version:
@@ -304,7 +368,7 @@ class Inbox:
                 kind, action = "dispatch", "dispatch"
             elif state in ("execution_failed", "human_owned"):
                 kind = "exception"
-            key = fingerprint(row.app, row.subject, row.work_id)
+            key = fingerprint(row.app, row.source_sub, row.work_id)
             item = key[:24] + fingerprint(key, number, kind, (question or {}).get("question_id"))[:32]
             # Upstream may advance to unconfirmed or dispatching without a version
             # bump. Match the original reservation, never another question's key.
@@ -314,6 +378,8 @@ class Inbox:
             elif state == "dispatching":
                 original = key[:24] + fingerprint(key, number, "dispatch", None)[:32]
             submitting = (row.submissions or {}).get(original) == work["version"]
+            if row.source_sub != row.subject:
+                item += fingerprint(row.subject)[:24]
             evidence = work.get("evidence")
             if evidence:
                 evidence = dict(
@@ -362,7 +428,7 @@ class Inbox:
     async def find(self, user, item, expanded=False):
         rows, read = await self.store.snapshot(user["sub"])
         for row in rows:
-            if item.startswith(fingerprint(row.app, row.subject, row.work_id)[:24]):
+            if item.startswith(fingerprint(row.app, row.source_sub, row.work_id)[:24]):
                 value = await self.detail(user, row, read, expanded)
                 if item == value["id"]:
                     return row, value
@@ -398,7 +464,9 @@ class Inbox:
                             yield ": keepalive\n\n"
                             continue
                     latest = (await self.snapshot(user))["cursor"]
-                except HTTPException:
+                except HTTPException as exc:
+                    if exc.status_code == 403:
+                        await self.revoke(subject)
                     return
                 if latest != cursor:
                     cursor = latest
@@ -417,13 +485,13 @@ class Inbox:
             return {"unread": False}
         data = payload(action, body, value)
         # A crash or lost response must not permit a second submission.
-        if not await self.store.reserve(row, item, value["version"], action):
+        if not await self.store.reserve(row, item[:56], value["version"], action):
             raise HTTPException(409, UNKNOWN)
         try:
             return await self.send(row, value, action, data)
         except HTTPException as exc:
             if exc.status_code in (404, 422, 424):
-                await self.store.reserve(row, item, value["version"], action, release=True)
+                await self.store.reserve(row, item[:56], value["version"], action, release=True)
             raise
 
     async def send(self, row, value, action, data):

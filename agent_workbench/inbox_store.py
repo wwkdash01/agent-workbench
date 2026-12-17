@@ -24,6 +24,14 @@ class InboxStore:
             version bigint NOT NULL, updated_at timestamptz NOT NULL DEFAULT now(),
             PRIMARY KEY(app,subject,work_id)
         );
+        ALTER TABLE wb_inbox ADD COLUMN IF NOT EXISTS recipient text;
+        ALTER TABLE wb_inbox ADD COLUMN IF NOT EXISTS pending text DEFAULT 'check';
+        ALTER TABLE wb_inbox ADD COLUMN IF NOT EXISTS generation bigint NOT NULL DEFAULT 0;
+        ALTER TABLE wb_inbox ADD COLUMN IF NOT EXISTS retry_at timestamptz NOT NULL DEFAULT now();
+        CREATE INDEX IF NOT EXISTS wb_inbox_by_recipient ON wb_inbox(app,recipient);
+        CREATE INDEX IF NOT EXISTS wb_inbox_pending ON wb_inbox(app,retry_at)
+            WHERE pending IN ('check','binding','retry');
+        CREATE UNIQUE INDEX IF NOT EXISTS wb_inbox_work ON wb_inbox(app,work_id);
         CREATE TABLE IF NOT EXISTS wb_inbox_reads (
             app text, subject text, item text, PRIMARY KEY(app,subject,item)
         );
@@ -31,6 +39,7 @@ class InboxStore:
             app text, subject text, work_id text, version bigint, item text, action text NOT NULL,
             created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(app,subject,work_id,version,item)
         );
+        CREATE INDEX IF NOT EXISTS wb_inbox_reserved ON wb_inbox_submissions(app,work_id,version,item);
         CREATE TABLE IF NOT EXISTS wb_inbox_changes (
             app text, subject text, revision bigint NOT NULL, PRIMARY KEY(app,subject)
         );
@@ -91,37 +100,45 @@ class InboxStore:
                 ).scalar_one()
                 == args["digest"]
             )
-        args.update(s=event["subject"], w=event["work_id"], i=event["intent_id"], v=event["version"])
-        # Keep unbound deliveries too. Resolve only against the same owner's
-        # committed runtime ledger at read time, even after a lost tool response.
-        changed = q(
+        args.update(
+            s=event.get("subject") or "",
+            w=event["work_id"],
+            i=event.get("intent_id") or "",
+            v=event["version"],
+        )
+        # Keep the immutable source separate from the revocable recipient.
+        # A newer version invalidates any in-flight recipient selection.
+        q(
             """
             INSERT INTO wb_inbox(app,subject,work_id,intent,version) VALUES (:app,:s,:w,:i,:v)
-            ON CONFLICT(app,subject,work_id) DO UPDATE SET
-                version=excluded.version, updated_at=now()
-            WHERE wb_inbox.intent=excluded.intent AND wb_inbox.version<=excluded.version
-            RETURNING version
+            ON CONFLICT(app,work_id) DO UPDATE SET
+                subject=excluded.subject, intent=excluded.intent,
+                version=excluded.version, updated_at=now(), pending='check',
+                retry_at=now(),generation=wb_inbox.generation+1
+            WHERE (wb_inbox.subject='' OR wb_inbox.subject=excluded.subject)
+                AND (wb_inbox.intent='' OR wb_inbox.intent=excluded.intent)
+                AND wb_inbox.version<=excluded.version
         """,
             **args,
-        ).first()
-        if changed:
-            self._signal(q, args["s"])
+        )
         return True
 
     @transaction
     def snapshot(self, q, subject):
         rows = q(
             """
-            SELECT n.*, source.thread_id, source.reference_snapshot,
+            SELECT n.app,n.work_id,n.version,n.intent,n.updated_at,n.generation,
+                   n.subject source_sub,n.recipient subject,
+                   CASE WHEN n.subject=n.recipient THEN source.thread_id END thread_id, source.reference_snapshot,
                    (SELECT jsonb_object_agg(item, version) FROM wb_inbox_submissions s
-                    WHERE s.app=n.app AND s.subject=n.subject AND s.work_id=n.work_id
+                    WHERE s.app=n.app AND s.work_id=n.work_id
                     AND s.version>=n.version) submissions
             FROM wb_inbox n
             JOIN LATERAL (
                 SELECT min(t.id) thread_id, (jsonb_agg(r.reference_snapshot)->0) reference_snapshot FROM wb_turns r JOIN wb_threads t ON r.thread_id=t.id
                 WHERE r.run_id=n.intent AND t.owner_id=n.subject HAVING count(*)=1
             ) source ON true
-            WHERE n.app=:app AND n.subject=:s ORDER BY updated_at DESC,work_id
+            WHERE n.app=:app AND n.recipient=:s AND n.pending IS NULL ORDER BY updated_at DESC,work_id
         """,
             app=self.app,
             s=subject,
@@ -154,10 +171,91 @@ class InboxStore:
                 **args,
             )
         elif not q(
+            """SELECT 1 FROM wb_inbox WHERE app=:a AND work_id=:w AND recipient=:s AND pending IS NULL
+               AND generation=:g FOR UPDATE""",
+            **args,
+            g=row.generation,
+        ).first():
+            return False
+        elif not q(
             """INSERT INTO wb_inbox_submissions(app,subject,work_id,version,item,action)
-                      VALUES (:a,:s,:w,:v,:i,:op) ON CONFLICT DO NOTHING RETURNING item""",
+               SELECT :a,:s,:w,:v,:i,:op WHERE NOT EXISTS (
+                  SELECT 1 FROM wb_inbox_submissions WHERE app=:a AND work_id=:w AND version=:v AND item=:i
+               ) ON CONFLICT DO NOTHING RETURNING item""",
             **args,
         ).first():
             return False
         self._signal(q, row.subject)
         return True
+
+    @transaction
+    def due(self, q):
+        return list(
+            q(
+                """SELECT work_id FROM wb_inbox WHERE app=:a
+                         AND pending IN ('check','binding','retry') AND retry_at<=now()
+                         ORDER BY retry_at LIMIT 50""",
+                a=self.app,
+            ).scalars()
+        )
+
+    @transaction
+    def source(self, q, work):
+        return q(
+            """SELECT n.*, s.reference_snapshot FROM wb_inbox n LEFT JOIN LATERAL (
+                        SELECT (jsonb_agg(r.reference_snapshot)->0) reference_snapshot
+                        FROM wb_turns r JOIN wb_threads t ON t.id=r.thread_id
+                        WHERE t.owner_id=n.subject AND r.run_id=n.intent HAVING count(*)=1
+                    ) s ON true WHERE n.app=:a AND n.work_id=:w""",
+            a=self.app,
+            w=work,
+        ).first()
+
+    @transaction
+    def assign(self, q, row, recipient, reason):
+        # Compare-and-swap avoids reviving a grant after concurrent revocation.
+        old = q(
+            """SELECT recipient FROM wb_inbox WHERE app=:a AND work_id=:w AND generation=:g
+                 FOR UPDATE""",
+            a=self.app,
+            w=row.work_id,
+            g=row.generation,
+        ).first()
+        if not old:
+            return False
+        q(
+            """UPDATE wb_inbox SET recipient=:r,pending=:p,generation=generation+1,
+                retry_at=now()+interval '3 seconds' WHERE app=:a AND work_id=:w""",
+            a=self.app,
+            w=row.work_id,
+            r=recipient,
+            p=reason,
+        )
+        for subject in sorted({old.recipient, recipient} - {None}):
+            self._signal(q, subject)
+        return True
+
+    @transaction
+    def current(self, q, row):
+        return bool(
+            q(
+                """SELECT 1 FROM wb_inbox WHERE app=:a AND work_id=:w AND recipient=:s
+                         AND generation=:g AND pending IS NULL""",
+                a=self.app,
+                w=row.work_id,
+                g=row.generation,
+                s=row.subject,
+            ).first()
+        )
+
+    @transaction
+    def revoke(self, q, subject):
+        rows = q(
+            """UPDATE wb_inbox SET recipient=NULL,pending='denied',generation=generation+1
+                  WHERE app=:a AND recipient=:s RETURNING work_id""",
+            a=self.app,
+            s=subject,
+        ).all()
+        if rows:
+            self._signal(q, subject)
+        return len(rows)

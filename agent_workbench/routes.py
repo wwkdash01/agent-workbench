@@ -12,7 +12,7 @@ from .embedded_runtime import initialize
 
 
 def install(app, *, current_user, origin, config, engine, resolve=None, prefix="/api/workbench",
-            inbox_authorize=None, inbox_recheck=None):
+            inbox_authorize=None, inbox_recheck=None, inbox_recipient=None):
     inbox = config.get("inbox")
     original = app.router.lifespan_context
 
@@ -24,7 +24,7 @@ def install(app, *, current_user, origin, config, engine, resolve=None, prefix="
             try:
                 if inbox:
                     from .inbox import Inbox
-                    service = Inbox(engine, runtime.dios, inbox, inbox_authorize)
+                    service = Inbox(engine, runtime.dios, inbox, inbox_authorize, inbox_recipient)
                     async with service.serve():
                         host.state.workbench_inbox = service
                         yield state

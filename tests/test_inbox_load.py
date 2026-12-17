@@ -40,8 +40,8 @@ def test_idle(db, tmp_path):
                   SELECT i::text,i::text FROM generate_series(0,999) i;
                 INSERT INTO wb_turns(thread_id,run_id,prompt)
                   SELECT id,id,'{}' FROM wb_threads;
-                INSERT INTO wb_inbox(app,subject,work_id,intent,version)
-                  SELECT 'test',owner_id,id,id,1 FROM wb_threads
+                INSERT INTO wb_inbox(app,subject,work_id,intent,version,recipient,pending)
+                  SELECT 'test',owner_id,id,id,1,owner_id,NULL FROM wb_threads
             """)
         reads = 0
 
@@ -78,6 +78,7 @@ def test_idle(db, tmp_path):
         server = uvicorn.Server(uvicorn.Config(app, log_level="error", access_log=False, lifespan="off"))
         server_task = asyncio.create_task(server.serve(sockets=[sock]))
         notify = asyncio.create_task(service.notify())
+        recovery = asyncio.create_task(service.recover())
         done = asyncio.Event()
         ready = set()
         while not server.started:
@@ -121,6 +122,7 @@ def test_idle(db, tmp_path):
                         connected=len(service.watchers),
                         sql=len(queries),
                         revisions=sum("SELECT subject,revision" in q for q in queries),
+                        pending_checks=sum("SELECT work_id FROM wb_inbox WHERE" in q for q in queries),
                         pool=engine.pool.size(),
                         idle=engine.pool.checkedin(),
                         reads=reads,
@@ -131,7 +133,10 @@ def test_idle(db, tmp_path):
                 )
                 assert len(service.watchers) == 1000
                 assert reads == 1000
-                assert all("SELECT subject,revision" in query for query in queries)
+                assert all(
+                    "SELECT subject,revision" in query or "SELECT work_id FROM wb_inbox WHERE" in query
+                    for query in queries
+                )
                 for i in range(100):
                     starts[i] = time.monotonic()
                     await service.store.ingest(
@@ -144,6 +149,7 @@ def test_idle(db, tmp_path):
                             version=2,
                         )
                     )
+                    await service.recheck(str(i), pending_only=True)
                     await asyncio.sleep(0.01)
                 async with asyncio.timeout(10):
                     while len(delivered) < 100:
@@ -161,6 +167,8 @@ def test_idle(db, tmp_path):
                 await asyncio.gather(*clients, return_exceptions=True)
                 server.should_exit = True
                 notify.cancel()
+                recovery.cancel()
+                await asyncio.gather(notify, recovery, return_exceptions=True)
                 await server_task
                 await service.client.aclose()
                 engine.dispose()

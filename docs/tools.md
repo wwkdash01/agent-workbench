@@ -21,3 +21,9 @@
 ## 附录 · 可选页面协作
 
 普通 URL 页面刷新即可核实写入。可在构建时通过 VITE_WORKBENCH_PAGES 配置 view、title、origin、pathTemplate、openMode。跨站默认用浏览器打开。需要展示表单时复用真实控件和后端校验，一次用例最多一段。可见性消息只用于页面展示，接收时核对父窗口与源，不能用来授权或自动提交。
+
+### 接收人覆盖和撤权
+
+接入方可向 install 传异步 inbox_recipient(source_sub,work_id,reference_snapshot)。它从受信业务库查当前归属和资格，返回一位用户的 sub，找不到则返回 None。未指定回调时默认原派工人。替代收件必须同时提供 inbox_authorize(user,work_item,reference_snapshot) 复核当前用户的业务权限。示例应用在 workbench/main.py 中复查 HQIT 应用资格。替代人本人签名仅额外携带 source_sub，不能转用原人的身份、线程、原文、口令或令牌。
+
+业务归属或对象权限变更提交后，在宿主后端执行 await app.state.workbench_inbox.recheck(work_id) 复核并唤醒新旧接收端。成员停用或失去整体应用资格后，用 await app.state.workbench_inbox.revoke(subject) 撤回该主体的全部收件，恢复资格后对相关工作单独重核。两者均为受信后端调用，不得接受来自页面或模型的任意主体。没有授权变化通知的系统只能在下次读取、窗口切回或本人操作时发现上游撤权。
