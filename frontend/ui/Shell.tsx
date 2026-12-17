@@ -22,6 +22,7 @@ import { newId, type RequestAPI, type Directory, type Selection, type Thread } f
 import { SessionContext } from './context';
 import Workspace from './Workspace';
 import './shell.css';
+import { useInbox, type InboxAdapter } from './Inbox';
 
 type Entry = { key: string; label: string; icon: ReactNode; children?: Entry[] };
 type Props = {
@@ -36,6 +37,7 @@ type Props = {
   chat: ReactNode;
   team: ReactNode;
   blocked?: ReactNode;
+  inboxAdapter?: InboxAdapter;
 };
 type Mode = 'conversation' | 'split' | 'business';
 const standardTeamLinks = nativeWork ? [
@@ -69,6 +71,7 @@ export default function Shell({
   renderPage,
   describe,
   blocked,
+  inboxAdapter,
 }: Props) {
   const teamLinks = team || nativeWork ? standardTeamLinks : [];
   const loc = useLocation(),
@@ -90,6 +93,8 @@ export default function Shell({
   const [limit, setLimit] = useState(20);
   const [revision, update] = useState(0);
   const [pending, setPending] = useState(0);
+  const [inboxKey, enableInbox] = useState<string>();
+  const inbox = useInbox(api, storage, !blocked && inboxKey === storage, inboxAdapter);
   const [connections, setConnections] = useState(false);
   const [canReference, setCan] = useState(false);
   const [ref, setRef] = useState<{ path: string; thread: string; selection: Selection }>();
@@ -150,9 +155,9 @@ export default function Shell({
         }
       })
       .catch(() => {});
-    api<{ enabled: boolean; connections?: boolean }>('capabilities')
+    api<{ enabled: boolean; connections?: boolean; inbox?:boolean }>('capabilities')
       .then((r) => {
-        if (live) {setCan(r.enabled === true);setConnections(r.connections===true)}
+        if (live) {enableInbox(r.inbox ? storage : undefined);setCan(r.enabled === true);setConnections(r.connections===true)}
       })
       .catch(() => {
         if (live) setCan(false);
@@ -293,6 +298,7 @@ export default function Shell({
     <SessionContext.Provider value={session}>
       <div className="aw" data-mode={currentMode} data-fold={fold && !mobile} data-drawer={drawer}>
         {drawer && <button className="aw-mask" aria-label="关闭导航" onClick={() => setDrawer(false)} />}
+        {inbox.panel}
         <aside className="aw-nav aw-sidebar">
           <button
             className="aw-brand"
@@ -330,6 +336,7 @@ export default function Shell({
             </div>
           )}
           <nav>
+            {inbox.nav(() => setDrawer(false))}
             {!blocked && !isTeam && (
               <>
                 <div className="aw-group">
@@ -361,6 +368,7 @@ export default function Shell({
                     >
                       <MessageOutlined />
                       <span>{t.title}</span>
+                      {inbox.threads.has(t.id) && <i className="wi-amber" aria-label="有待办" />}
                     </button>
                     {directory && (
                       <Dropdown
@@ -460,8 +468,9 @@ export default function Shell({
               <FolderOutlined /> {isTeam ? '团队工作台' : '个人工作台'} <RightOutlined />
             </span>
             <strong className="aw-main-title">{isTeam ? '数字员工' : active?.title || '新会话'}</strong>
+            {inbox.bell}
             <button
-              className="aw-icon aw-push"
+              className={inbox.bell ? 'aw-icon' : 'aw-icon aw-push'}
               aria-label="工作台帮助"
               onClick={() =>
                 Modal.info({
