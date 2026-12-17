@@ -25,6 +25,10 @@ MISSING = "事项不可见或已失效。"
 STALE = "工作已变化，请刷新原工作核对。"
 
 
+EXECUTION_MODES = ("independent", "delegated")
+EXECUTION_ERRORS = ("DELEGATED_TOOL_UNSUPPORTED", "DELEGATED_TOOL_FAILED", "DELEGATED_TOOL_REQUIRED")
+
+
 def fingerprint(*parts):
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
 
@@ -65,6 +69,10 @@ def payload(action, body, item):
     if action == "confirm" and body["decision"] not in ("accept", "reject"):
         raise HTTPException(422, "请选择通过或退回。")
     data = dict(body)
+    if action == "dispatch":
+        if item.get("execution_mode") not in EXECUTION_MODES:
+            raise HTTPException(409, STALE)
+        data["execution_mode"] = item["execution_mode"]
     if action in ("reply", "rework"):
         data["key"] = "inbox-" + item["id"][:56]
     if action == "reply":
@@ -318,6 +326,8 @@ class Inbox:
             if self.authorize and not await self.authorize(user, work, row.reference_snapshot):
                 raise HTTPException(404, MISSING)
             state, number = work["raw_state"], work["round_number"]
+            mode = work.get("execution_mode")
+            failure = work.get("execution_error")
             kind, action, question = "progress", None, None
             history = []
             if state == "running" or expanded:
@@ -365,7 +375,7 @@ class Inbox:
             elif state == "needs_revision":
                 kind, action = "rework", "rework"
             elif state == "bound" and number > 1:
-                kind, action = "dispatch", "dispatch"
+                kind, action = ("dispatch", "dispatch") if mode in EXECUTION_MODES else ("exception", None)
             elif state in ("execution_failed", "human_owned"):
                 kind = "exception"
             key = fingerprint(row.app, row.source_sub, row.work_id)
@@ -388,6 +398,8 @@ class Inbox:
                 )
             return dict(
                 submitting=submitting,
+                execution_mode=mode if mode in EXECUTION_MODES else None,
+                execution_error=failure if failure in EXECUTION_ERRORS else None,
                 questions=history,
                 agent=work.get("employee"),
                 id=item,

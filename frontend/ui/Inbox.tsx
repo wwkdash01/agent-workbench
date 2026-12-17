@@ -39,7 +39,14 @@ type Question = {
   receipt_id?: string;
   runtime_state?: string;
 };
+const executionErrors = {
+  DELEGATED_TOOL_UNSUPPORTED: '目标工具不支持代理执行。',
+  DELEGATED_TOOL_FAILED: '代理工具调用失败。',
+  DELEGATED_TOOL_REQUIRED: '缺少代理工具的成功回执。',
+};
 export type InboxDetail = Row & {
+  execution_mode?: 'independent' | 'delegated' | null;
+  execution_error?: keyof typeof executionErrors | null;
   agent?: string;
   question: Question | null;
   questions?: Question[];
@@ -545,6 +552,10 @@ function Work({ row, api, refresh, drafts, adapter, close }: PanelProps & { row:
         </div>
         <h3>{detail.title}</h3>
         {error && <p role="alert">{error}</p>}
+        {detail.execution_mode === 'independent' && <p>员工独立执行</p>}
+        {detail.execution_mode === 'delegated' && <p>代表派工人执行</p>}
+        {detail.execution_error && <p role="alert">{executionErrors[detail.execution_error]}</p>}
+        {detail.status === 'bound' && !detail.execution_mode && <p>无法核实原执行方式，请查看原工作。</p>}
         {detail.submitting && <p role="status">提交结果待核实。请刷新待办，查看处理记录中的原轮次回执。{link ? '仍不明确时请点“查看原工作”核实。' : '仍不明确时请携工作编号和轮次联系 No.N1 管理员。'}请勿重复提交。</p>}
         {receipt &&
           (Receipt ? (

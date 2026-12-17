@@ -22,12 +22,17 @@ function Tool({name,result}) {
   let label = '工具调用';
   if (name === 'get_review') label = '读取核查单';
   if (name === 'non1_delegate_work') label = '立即委派';
+  if (name === 'non1_dispatch_work') label = '派发工作';
   let status = result ? '已收到回复' : '等待回复';
-  if (name === 'non1_delegate_work' && result) {
+  if (['non1_delegate_work', 'non1_dispatch_work'].includes(name) && result) {
     try {
-      const item=JSON.parse(result)?.work_item;
-      if (/^work-[a-f0-9]{32}$/.test(item?.id) && Number.isSafeInteger(item.round_number))
+      const envelope=JSON.parse(result);
+      const item=(envelope?.isError===false?envelope.structuredContent:envelope)?.work_item;
+      if (/^work-[a-f0-9]{32}$/.test(item?.id) && Number.isSafeInteger(item.round_number)) {
         status = item.id+' · 第 '+item.round_number+' 轮';
+        if (item.execution_mode === 'independent') status += ' · 员工独立执行';
+        if (item.execution_mode === 'delegated') status += ' · 代表派工人执行';
+      }
     } catch {}
   }
   return <div className="wb-tool"><span>{label}</span><small>{status}</small></div>;

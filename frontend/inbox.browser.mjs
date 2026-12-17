@@ -41,6 +41,7 @@ let row = {
   id: 'q',
   work_id: 'work-01',
   round_number: 1,
+  execution_mode: 'delegated',
   version: 1,
   kind: 'question',
   title: '请补充物料信息',
@@ -167,6 +168,7 @@ try {
   await b.locator('.wi-nudge').waitFor({ state: 'hidden' });
   await click(b, '待办通知');
   await b.locator('.wi-row').click();
+  await a.getByText('代表派工人执行', { exact: true }).waitFor();
   await a.getByLabel('回复内容').fill('200');
   await click(a, '关闭待办');
   await click(a, '待办通知');

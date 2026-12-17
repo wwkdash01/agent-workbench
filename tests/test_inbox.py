@@ -127,8 +127,9 @@ def test_inbox(config, tmp_path, monkeypatch):
             assert data["decision"] == "reject"
             work.update(version=6, raw_state="needs_revision")
         elif path.endswith("/rework"):
-            work.update(version=7, raw_state="bound", round_number=2)
+            work.update(version=7, raw_state="bound", round_number=2, execution_mode="delegated")
         elif path.endswith("/dispatch"):
+            assert data == {"expected_version": 7, "execution_mode": "delegated"}
             raise httpx.ReadTimeout("lost")
         return response(dict(work_item=work))
 
