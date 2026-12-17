@@ -76,6 +76,8 @@ def test_offline_install(tmp_path):
     target = tmp_path / "new"
     subprocess.run([sys.executable, str(root / "scripts/package.py"), str(bundle)], check=True)
     cmd = [sys.executable, str(bundle), str(target)]
+    subprocess.run([sys.executable, str(bundle), "--help"], check=True, cwd=tmp_path)
+    assert not (tmp_path / "--help").exists()
     subprocess.run(cmd, check=True)
     assert (target / "agent_workbench/inbox.py").is_file()
     assert (target / "docs/quickstart.md").is_file()

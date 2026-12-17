@@ -6,7 +6,10 @@ from zipfile import ZipFile
 
 
 def install():
-    if len(sys.argv) != 2:
+    if sys.argv[1:] in (["--help"], ["-h"]):
+        print("python agent-workbench.pyz <空目录>\n离线安装到新目录，不覆盖现有文件。")
+        return
+    if len(sys.argv) != 2 or sys.argv[1].startswith("-"):
         raise SystemExit("python agent-workbench.pyz <空目录>")
     target = Path(sys.argv[1]).resolve()
     target.mkdir(parents=True, exist_ok=True)

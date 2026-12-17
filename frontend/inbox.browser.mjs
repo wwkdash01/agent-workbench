@@ -82,6 +82,7 @@ const server = createServer(async (req, res) => {
   if (revoked) return send({}, 403);
   if (path.endsWith('/inbox')) {
     snapshots++;
+    if(snapshots===1) return send({items:[],cursor:'partial',incomplete:true});
     return send({ items: [row], cursor: String(cursor) });
   }
   if (path.endsWith('/artifacts/test')) {
@@ -184,11 +185,12 @@ try {
       question: null,
       version: row.version + 1,
       actions: ['confirm'],
-      evidence: { summary: '已核查', artifacts: [{ id: 'test', size: sample.length, digest: 'digest' }] },
+      evidence: { summary: '已核查', artifacts: [{kind:'log',id:'private-log'},{id:'legacy'},{kind:'result', id: 'test', size: sample.length, digest: 'digest' }] },
       unread: true,
     });
   review();
   await click(a, '预览');
+  assert.equal(await a.getByRole('button',{name:'预览'}).count(),1);
   await a.getByText(sample, { exact: true }).waitFor();
   assert.equal(await a.evaluate(() => window.injected), undefined);
   await a.getByLabel('验收意见').fill('请修正');
@@ -245,7 +247,8 @@ try {
   assert.equal(await a.getByLabel('回复内容').inputValue(), '');
   await a.getByLabel('回复内容').fill('不可外泄');
   revoked = true;
-  for (const res of streams) res.end();
+  // No SSE event, stream reset or change to the work.
+  for (const p of pages) await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
   for (const p of pages) await p.locator('.wi-panel').waitFor({ state: 'hidden' });
   assert.equal(await a.locator('.wi-nav b').count(), 0);
   assert.equal(await a.locator('.wi-amber').count(), 0);

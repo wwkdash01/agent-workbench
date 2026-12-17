@@ -238,6 +238,11 @@ class Inbox:
             if result.status_code == 422:
                 raise HTTPException(422, "请检查输入内容。")
             return result.raise_for_status().json()
+        except (httpx.PoolTimeout, httpx.ConnectTimeout, httpx.ConnectError):
+            # No request bytes were sent. Never classify read/write failures this way.
+            if body is not None:
+                raise HTTPException(424, "未连接到工作服务，请刷新核实后再手动提交。") from None
+            raise HTTPException(503, UNAVAILABLE) from None
         except (ValueError, httpx.HTTPError):
             raise HTTPException(503, UNKNOWN if body is not None else UNAVAILABLE) from None
 
@@ -301,7 +306,20 @@ class Inbox:
                 kind = "exception"
             key = fingerprint(row.app, row.subject, row.work_id)
             item = key[:24] + fingerprint(key, number, kind, (question or {}).get("question_id"))[:32]
-            submitting = (row.submissions or {}).get(item) == work["version"]
+            # Upstream may advance to unconfirmed or dispatching without a version
+            # bump. Match the original reservation, never another question's key.
+            original = item
+            if question and question["status"] == "unconfirmed":
+                original = key[:24] + fingerprint(key, number, "question", question["question_id"])[:32]
+            elif state == "dispatching":
+                original = key[:24] + fingerprint(key, number, "dispatch", None)[:32]
+            submitting = (row.submissions or {}).get(original) == work["version"]
+            evidence = work.get("evidence")
+            if evidence:
+                evidence = dict(
+                    run_id=evidence.get("run_id"),
+                    artifacts=[a for a in evidence.get("artifacts", []) if a.get("kind") == "result"],
+                )
             return dict(
                 submitting=submitting,
                 questions=history,
@@ -320,7 +338,7 @@ class Inbox:
                 question=question,
                 run_id=work.get("run_id"),
                 decision=work.get("decision"),
-                evidence=work.get("evidence"),
+                evidence=evidence,
             )
 
     async def snapshot(self, user):
@@ -404,7 +422,7 @@ class Inbox:
         try:
             return await self.send(row, value, action, data)
         except HTTPException as exc:
-            if exc.status_code in (404, 422):
+            if exc.status_code in (404, 422, 424):
                 await self.store.reserve(row, item, value["version"], action, release=True)
             raise
 
@@ -465,10 +483,15 @@ def register(router, app, check, recheck):
     @router.get("/inbox/{item}/artifacts/{artifact_id}")
     async def artifact(item: str, artifact_id: str, user=Depends(check)):
         data = await inbox().artifact(user, item, artifact_id)
-        return Response(data, media_type="application/octet-stream", headers={
-            "Content-Disposition": 'attachment; filename="result.bin"',
-            "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
-        })
+        return Response(
+            data,
+            media_type="application/octet-stream",
+            headers={
+                "Content-Disposition": 'attachment; filename="result.bin"',
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     @router.post("/inbox/{item}/{action}")
     async def submit(item: str, action: str, request: Request, user=Depends(check)):

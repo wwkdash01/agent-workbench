@@ -61,7 +61,7 @@ export type InboxAdapter = {
   Adoption?: ComponentType<Extension>;
   describe?: (detail: InboxDetail) => { agent?: string; context?: string };
 };
-type Snapshot = { cursor: string; items: Row[] };
+type Snapshot = { incomplete?: boolean; cursor: string; items: Row[] };
 const labels: Record<Kind, string> = {
   question: '待回复',
   review: '待验收',
@@ -134,7 +134,7 @@ async function watch(api: RequestAPI, cursor: string, signal: AbortSignal) {
 }
 
 export function useInbox(api: RequestAPI, storage: string, enabled: boolean, adapter?: InboxAdapter) {
-  const [snapshot, set] = useState<{ owner: string; items: Row[]; offline?: boolean }>();
+  const [snapshot, set] = useState<{ owner: string; incomplete?: boolean; items: Row[]; offline?: boolean }>();
   const [revision, reload] = useState(0);
   const [view, show] = useState<string | null>(null);
   const [toast, notify] = useState<string>();
@@ -144,6 +144,17 @@ export function useInbox(api: RequestAPI, storage: string, enabled: boolean, ada
   const items = active ? snapshot.items : [];
   const todo = items.filter(pending);
   const refresh = () => reload((n) => n + 1);
+  useEffect(() => {
+    if (!enabled) return;
+    const visible = () => { if (!document.hidden) refresh(); };
+    document.addEventListener('visibilitychange', visible);
+    // An open drawer may lose access without a new work event.
+    const timer = view !== null ? window.setInterval(visible, 30000) : undefined;
+    return () => {
+      document.removeEventListener('visibilitychange', visible);
+      window.clearInterval(timer);
+    };
+  }, [enabled, view]);
   useEffect(() => {
     show(null);
     notify(undefined);
@@ -167,7 +178,11 @@ export function useInbox(api: RequestAPI, storage: string, enabled: boolean, ada
         );
         seen.current = new Set(data.items.map((r) => r.id));
         if (alert) notify(alert.id);
-        set({ owner: storage, items: data.items });
+        set({ owner: storage, items: data.items, incomplete: data.incomplete });
+        if (data.incomplete) {
+          timer = window.setTimeout(() => void sync(Math.min(30000, delay * 2)), delay);
+          return;
+        }
         await watch(api, data.cursor, signal);
         if (!signal.aborted) void sync();
       } catch (error) {
@@ -233,6 +248,7 @@ export function useInbox(api: RequestAPI, storage: string, enabled: boolean, ada
           adapter={adapter}
           items={items}
           selected={view}
+          incomplete={!!snapshot.incomplete}
           offline={!!snapshot.offline}
           drafts={drafts.current}
           open={open}
@@ -295,6 +311,7 @@ type PanelProps = {
   api: RequestAPI;
   items: Row[];
   selected: string;
+  incomplete: boolean;
   offline: boolean;
   drafts: Map<string, string>;
   open: (id?: string) => void;
@@ -332,6 +349,7 @@ function Panel(props: PanelProps) {
           <CloseOutlined />
         </button>
       </header>
+      {props.incomplete && <p role="status">部分待办暂时无法核实，正在补查。</p>}
       {offline ? (
         <p className="wi-body">暂时无法核实待办。请检查登录状态后刷新。</p>
       ) : selected ? (
@@ -499,7 +517,7 @@ function Work({ row, api, refresh, drafts, adapter, close }: PanelProps & { row:
       lock(row.id);
     } catch (e) {
       const err = e as Error & { detail?: string };
-      if (err.message !== '422') lock(row.id);
+      if (!['422','424'].includes(err.message)) lock(row.id);
       warn(err.detail || '未能确认结果，请核实原工作与回执。');
     } finally {
       sending.current = false;
@@ -527,7 +545,7 @@ function Work({ row, api, refresh, drafts, adapter, close }: PanelProps & { row:
         </div>
         <h3>{detail.title}</h3>
         {error && <p role="alert">{error}</p>}
-        {detail.submitting && <p role="status">提交结果待核实，请查看原工作，勿重复提交。</p>}
+        {detail.submitting && <p role="status">提交结果待核实。请刷新待办，查看处理记录中的原轮次回执。{link ? '仍不明确时请点“查看原工作”核实。' : '仍不明确时请携工作编号和轮次联系 No.N1 管理员。'}请勿重复提交。</p>}
         {receipt &&
           (Receipt ? (
             <Receipt {...extra} receipt={receipt} />
@@ -606,7 +624,7 @@ function Work({ row, api, refresh, drafts, adapter, close }: PanelProps & { row:
           {receipt?.receipt_id != null && <small>回复回执 · {String(receipt.receipt_id)}</small>}
           {detail.run_id && <small>运行 · {detail.run_id}</small>}
           {questions.map((item) => (
-            <div key={item.question_id}>
+            <div key={String(item.round_number) + '/' + item.question_id}>
               <p>
                 第 {item.round_number ?? row.round_number} 轮 · {item.prompt}
               </p>
@@ -666,21 +684,20 @@ function Work({ row, api, refresh, drafts, adapter, close }: PanelProps & { row:
   );
 }
 
-type Artifact = { id: string; size: number; digest: string };
+type Artifact = { kind: string; id: string; size: number; digest: string };
 function Delivery({ detail, api }: { detail: InboxDetail; api: RequestAPI }) {
-  const evidence = detail.evidence as { summary?: unknown; artifacts?: Artifact[] };
-  const artifacts = Array.isArray(evidence.artifacts) ? evidence.artifacts : [];
+  const evidence = detail.evidence as { artifacts?: Artifact[] };
+  const artifacts = Array.isArray(evidence.artifacts) ? evidence.artifacts.filter(a => a.kind === 'result') : [];
   return (
     <div className="wi-delivery">
       <div className="wi-line">
         <strong>第 {detail.round_number} 轮交付</strong>
         <small className="wi-end">{artifacts.length} 份凭据</small>
       </div>
-      {typeof evidence.summary === 'string' && <p>{evidence.summary}</p>}
       {artifacts.map((a, i) => (
         <ArtifactView key={detail.id + a.id} index={i} item={a} id={detail.id} api={api} />
       ))}
-      {!artifacts.length && !evidence.summary && <p>请到原工作核实交付内容。</p>}
+      {!artifacts.length && <p>请到原工作核实交付内容。</p>}
     </div>
   );
 }

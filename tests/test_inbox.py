@@ -47,6 +47,7 @@ def test_inbox(config, tmp_path, monkeypatch):
     token = secrets.token_urlsafe()
     ack, writes, seen = [], [], set()
     revoked = False
+    unavailable = False
     real_request = httpx.AsyncClient.request
 
     async def work_api(client, method, path, **kwargs):
@@ -93,6 +94,8 @@ def test_inbox(config, tmp_path, monkeypatch):
         if method == "GET":
             return response(dict(work_item=work))
         data = kwargs["json"]
+        if unavailable:
+            raise httpx.ConnectError("fixture connect failed")
         writes.append((path, data))
         assert data["expected_version"] == work["version"]
         if path.endswith("/reply"):
@@ -102,7 +105,11 @@ def test_inbox(config, tmp_path, monkeypatch):
                 raw_state="awaiting_confirmation",
                 evidence={
                     "run_id": work["run_id"],
-                    "artifacts": [dict(id="A", size=2, digest=hashlib.sha256(b"OK").hexdigest())],
+                    "artifacts": [
+                        dict(id="A", kind="result", size=2, digest=hashlib.sha256(b"OK").hexdigest()),
+                        dict(id="trace", kind="log"),
+                        dict(id="legacy"),
+                    ],
                 },
             )
             return response(
@@ -229,8 +236,10 @@ def test_inbox(config, tmp_path, monkeypatch):
 
             monkeypatch.setattr(service.client, "_transport", httpx.MockTransport(binary))
             assert c.portal.call(service.artifact, dict(sub="user-a"), review["id"], "A") == b"OK"
-            download = c.get(base+"/"+review["id"]+"/artifacts/A")
+            download = c.get(base + "/" + review["id"] + "/artifacts/A")
             assert download.content == b"OK"
+            for hidden in ("trace", "legacy"):
+                assert c.get(base + "/" + review["id"] + "/artifacts/" + hidden).status_code == 404
             assert download.headers["content-disposition"].startswith("attachment")
             blob = b"XX"
             with pytest.raises(HTTPException) as exc:
@@ -249,6 +258,10 @@ def test_inbox(config, tmp_path, monkeypatch):
             assert submit("confirm", decision="reject", note="revise").json()["status"] == "needs_revision"
             assert submit("rework", goal="new goal").json()["round_number"] == 2
             assert len(writes) == 3
+            unavailable = True
+            assert submit("dispatch").status_code == 424
+            assert len(writes) == 3
+            unavailable = False
             assert submit("dispatch").status_code == 503
             (pending,) = c.get(base).json()["items"]
             assert pending["submitting"] and not pending["actions"]
@@ -258,6 +271,17 @@ def test_inbox(config, tmp_path, monkeypatch):
                 ).status_code
                 == 409
             )
+            assert len(writes) == 4
+        with session() as c:
+            assert c.get(idp.begin(c)).status_code == 303
+            pending_url = base + "/" + pending["id"] + "/dispatch"
+            assert c.post(pending_url, headers=origin, json={"expected_version": 7}).status_code == 409
+            work.update(raw_state="dispatching")
+            (current,) = c.get(base).json()["items"]
+            assert current["submitting"] and not current["actions"]
+            work.update(raw_state="running", version=8)
+            (current,) = c.get(base).json()["items"]
+            assert not current["submitting"] and not current["actions"]
             assert len(writes) == 4
             idp.account["active"] = False
             assert c.get(base).status_code in (401, 403)
