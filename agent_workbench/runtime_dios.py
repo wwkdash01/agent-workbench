@@ -80,11 +80,15 @@ class DiOS:
                       run_id=run, iat=now, exp=now+60, jti=str(uuid.uuid4()))
         if action:
             claims["action"] = action
+        return {"Accept": "application/json" if action else "text/event-stream",
+                "Authorization": "Bearer " + self.token, "X-User-Assertion": self.sign(claims)}
+
+    def sign(self, claims):
+        cfg = self.cfg
         body = _part(dict(alg="ES256", kid=cfg["kid"], typ="JWT")) + "." + _part(claims)
         signature = self.key.sign(body.encode(), ec.ECDSA(hashes.SHA256()))
         raw = b"".join(i.to_bytes(32, "big") for i in utils.decode_dss_signature(signature))
-        return {"Accept": "application/json" if action else "text/event-stream",
-                "Authorization": "Bearer " + self.token, "X-User-Assertion": body + "." + _encode(raw)}
+        return body + "." + _encode(raw)
 
     async def run(self, subject, data):
         headers = self._headers(subject, data["threadId"], data["runId"])

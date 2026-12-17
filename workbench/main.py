@@ -66,7 +66,10 @@ def create_app(config=None, transport=None):
         from agent_workbench.routes import install
         from psycopg.conninfo import conninfo_to_dict
         engine = create_engine("postgresql+psycopg2://", connect_args=conninfo_to_dict(cfg.dsn))
-        install(app, current_user=current_user, origin=cfg.site,
+        async def authorize_inbox(user, work, references):
+            return await example.authorize_inbox(cfg.dsn, user, work, references)
+
+        install(app, inbox_authorize=authorize_inbox, current_user=current_user, origin=cfg.site,
                 config=runtime, engine=engine, resolve=resolve)
 
     @app.middleware("http")

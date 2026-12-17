@@ -107,3 +107,19 @@ def register(app, cfg, current_user, tokens):
 
         mount_mcp(app, server, authorize)
     return resolve
+
+
+async def authorize_inbox(dsn, user, work, references):
+    """Recheck the selected review, when present, against its current owner."""
+    if not references:
+        return True
+    try:
+        key = UUID(json.loads(references[0]['value'])['id'])
+    except (KeyError, ValueError, TypeError, AttributeError, IndexError):
+        return False
+
+    def owned():
+        with psycopg.connect(dsn) as db:
+            return bool(db.execute('SELECT 1 FROM example_review WHERE owner=%s AND id=%s',
+                                   (user['id'], key)).fetchone())
+    return await run_in_threadpool(owned)

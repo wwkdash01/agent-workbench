@@ -1,4 +1,6 @@
 """Same-origin browser surface. Hosts own authentication and reference resolution."""
+import asyncio
+import inspect
 import re
 import json
 from base64 import urlsafe_b64encode
@@ -9,7 +11,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from .embedded_runtime import initialize
 
 
-def install(app, *, current_user, origin, config, engine, resolve=None, prefix="/api/workbench"):
+def install(app, *, current_user, origin, config, engine, resolve=None, prefix="/api/workbench",
+            inbox_authorize=None, inbox_recheck=None):
+    inbox = config.get("inbox")
     original = app.router.lifespan_context
 
     @asynccontextmanager
@@ -18,7 +22,14 @@ def install(app, *, current_user, origin, config, engine, resolve=None, prefix="
             runtime = await initialize(engine, config)
             host.state.workbench_runtime = runtime
             try:
-                yield state
+                if inbox:
+                    from .inbox import Inbox
+                    service = Inbox(engine, runtime.dios, inbox, inbox_authorize)
+                    async with service.serve():
+                        host.state.workbench_inbox = service
+                        yield state
+                else:
+                    yield state
             finally:
                 await runtime.close()
 
@@ -35,7 +46,7 @@ def install(app, *, current_user, origin, config, engine, resolve=None, prefix="
 
     @router.get("/capabilities")
     def capabilities(user=Depends(check)):
-        return {"enabled": resolve is not None, "connections": connections}
+        return {"enabled": resolve is not None, "connections": connections, "inbox": bool(inbox)}
 
     @router.get("/threads")
     async def threads(request: Request, limit:int=Query(20,ge=1,le=100), offset:int=Query(0,ge=0),
@@ -72,4 +83,14 @@ def install(app, *, current_user, origin, config, engine, resolve=None, prefix="
                 context = await resolve(user, raw)
                 reference = urlsafe_b64encode(json.dumps(context,ensure_ascii=False).encode()).decode()
         return await runtime().handle(path, request, user["sub"], reference)
+    if inbox:
+        from .inbox import register
+
+        async def recheck(request):
+            verify = inbox_recheck or current_user
+            if inspect.iscoroutinefunction(verify):
+                return await verify(request)
+            return await asyncio.to_thread(verify, request)
+
+        register(router, app, check, recheck)
     app.include_router(router)
