@@ -1,0 +1,32 @@
+# Local preview only. The production image defaults to workbench.main.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: preview
+      POSTGRES_PASSWORD: local-preview-only
+      POSTGRES_DB: workbench_demo
+    volumes:
+      - preview-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "preview", "-d", "workbench_demo"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PREVIEW_PORT: ${WORKBENCH_PORT:-18781}
+    command: ["python", "-m", "uvicorn", "workbench.demo:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+    ports:
+      - "127.0.0.1:${WORKBENCH_PORT:-18781}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/me', timeout=3)"]
+      interval: 4s
+      timeout: 5s
+      retries: 20
+volumes:
+  preview-data:

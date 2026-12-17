@@ -13,7 +13,7 @@ args = cli.parse_args()
 digest = hashlib.sha256()
 count = 0
 for source, destination, suffixes in (
-    ("agent_workbench", args.python, (".py",)),
+    ("backend/agent_workbench", args.python, (".py",)),
     ("frontend/ui", args.ui, (".css", ".ts", ".tsx")),
 ):
     for src in sorted((root / source).rglob("*")):

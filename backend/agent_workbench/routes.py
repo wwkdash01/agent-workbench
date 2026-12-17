@@ -12,14 +12,14 @@ from .embedded_runtime import initialize
 
 
 def install(app, *, current_user, origin, config, engine, resolve=None, prefix="/api/workbench",
-            inbox_authorize=None, inbox_recheck=None, inbox_recipient=None):
+            inbox_authorize=None, inbox_recheck=None, inbox_recipient=None, peer=None):
     inbox = config.get("inbox")
     original = app.router.lifespan_context
 
     @asynccontextmanager
     async def lifespan(host):
         async with original(host) as state:
-            runtime = await initialize(engine, config)
+            runtime = await initialize(engine, config, peer=peer)
             host.state.workbench_runtime = runtime
             try:
                 if inbox:

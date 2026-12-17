@@ -1,0 +1,39 @@
+name: Checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: workbench_test
+          POSTGRES_PASSWORD: ci-only
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:ci-only@127.0.0.1:5432/workbench_test
+      PLAYWRIGHT_MODULE: ${{ github.workspace }}/.local/browser/node_modules/playwright/index.mjs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: pip install -r backend/requirements.txt pytest
+      - run: npm install --prefix .local/browser playwright@1.56.1
+      - run: npm ci --ignore-scripts && npm run typecheck && npm run build
+        working-directory: frontend
+      - run: python -m pytest -q
+      - run: node controls.browser.mjs && node inbox.browser.mjs
+        working-directory: frontend
+      - run: docker compose up -d --build --wait && node tests/preview.browser.mjs
+      - if: always()
+        run: docker compose down

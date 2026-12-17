@@ -233,7 +233,7 @@ export default function Shell({
     reference: ref?.path === route && ref.thread === thread && canReference ? ref.selection : undefined,
     setReference: (selection?: Selection) => setRef(selection ? { path: route, thread, selection } : undefined),
     openPicker: () => setPicker(true),
-    openTeam: () => {
+    openTeam: !teamLinks.length ? undefined : () => {
       if (nativeWork) return go(nativeWork.route);
       if (!team) return;
       setTeam(true);
@@ -416,7 +416,7 @@ export default function Shell({
               <span>应用与服务</span>
             </div>
             {business.map(link)}
-            {!isTeam && !blocked && (
+            {!isTeam && !blocked && !!teamLinks.length && (
               <>
                 <div className="aw-group">
                   <span>数字员工</span>

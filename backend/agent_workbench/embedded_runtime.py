@@ -26,8 +26,8 @@ INFO = {
 }
 
 
-async def initialize(engine, config):
-    runtime = EmbeddedRuntime(RuntimeStore(engine), DiOS(config["dios"]))
+async def initialize(engine, config, *, peer=None):
+    runtime = EmbeddedRuntime(RuntimeStore(engine), peer if peer is not None else DiOS(config["dios"]))
     await runtime.store.initialize()
     return runtime
 

@@ -79,7 +79,7 @@ def test_offline_install(tmp_path):
     subprocess.run([sys.executable, str(bundle), "--help"], check=True, cwd=tmp_path)
     assert not (tmp_path / "--help").exists()
     subprocess.run(cmd, check=True)
-    assert (target / "agent_workbench/inbox.py").is_file()
+    assert (target / "backend/agent_workbench/inbox.py").is_file()
     assert (target / "docs/quickstart.md").is_file()
     assert not (target / ".git").exists()
     assert not (target / "frontend/node_modules").exists()

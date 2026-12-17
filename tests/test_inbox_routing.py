@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import subprocess
+from pathlib import Path
 import sys
 from types import SimpleNamespace
 
@@ -86,6 +87,7 @@ os._exit(92)
                 text=True,
                 input=json.dumps([db, event, before]),
                 timeout=15,
+                cwd=Path(__file__).resolve().parents[1] / 'backend',
                 env={k: os.environ[k] for k in ("PATH", "HOME")},
             )
             assert result.returncode == (91 if before else 92)

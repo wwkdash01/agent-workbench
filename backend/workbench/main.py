@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from . import users, example, deployment, diagnostics
 from .identity import begin, exchange, eligible, recheck, renew, revoke
 
-WEB = Path(__file__).resolve().parent.parent / "frontend/dist"
+WEB = Path(__file__).resolve().parents[2] / "frontend/dist"
 
 
 def current_user(request: Request):

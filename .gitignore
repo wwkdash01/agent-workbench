@@ -9,3 +9,4 @@ dist/
 *.pem
 *.secret
 .local/
+!.env.example

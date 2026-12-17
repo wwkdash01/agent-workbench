@@ -12,7 +12,7 @@ type Session = {
   canReference: boolean;
   connections: boolean;
   openPicker: () => void;
-  openTeam: () => void;
+  openTeam?: () => void;
   go: (path: string) => void;
 };
 export const SessionContext = createContext<Session | null>(null);

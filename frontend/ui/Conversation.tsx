@@ -127,10 +127,10 @@ export function Conversation({
               {q}
             </button>
           ))}
-          <button onClick={openTeam}>
+          {openTeam && <button onClick={openTeam}>
             <TeamOutlined />
             交给团队
-          </button>
+          </button>}
         </div>
         <div className="aw-composer">
           <textarea

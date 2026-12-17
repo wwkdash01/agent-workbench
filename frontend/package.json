@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build"
+    "build": "vite build",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@ant-design/icons": "^6.3.4",
@@ -15,6 +16,8 @@
     "react-router-dom": "^7.18.7"
   },
   "devDependencies": {
+    "@types/react": "^19.3.4",
+    "typescript": "^7.0.2",
     "vite": "^7.3.0"
   }
 }

@@ -38,7 +38,7 @@ function Tool({name,result}) {
   return <div className="wb-tool"><span>{label}</span><small>{status}</small></div>;
 }
 
-function Review({enabled,owner}) {
+function Review({enabled,owner,preview}) {
   const session=React.useContext(SessionContext);
   const [saved,setSaved]=useState(null);
   const [notice,note]=useState('');
@@ -77,12 +77,13 @@ function Review({enabled,owner}) {
     } catch {note('未能读取核查单')}
   }
   return <article className="review">
-    <h2>核查单</h2>
-    <ActionForm fields={fields} submitLabel="保存核查单" onSubmit={save}
+    <header><span className="review-kicker">REVIEW</span><h2>核查单</h2></header>
+    {preview && <p className="review-guide">保存下方示例或填写你的核查对象，再引用到左侧对话。</p>}
+    <ActionForm fields={fields} initialValues={preview ? {title:'B01 · 逆变器到货核查',focus:'quantity'} : undefined} submitLabel="保存核查单" onSubmit={save}
       validate={v=>v.title.length>120?{title:'最多 120 字'}:{}}
       actions={[{key:'read',label:'读取记录',disabled:!saved&&!key.current,onClick:load}]}/>
-    <p role="status">{notice}</p>
-    {saved && <div><strong>{saved.title}</strong> · {saved.focus==='quality'?'质量':'数量'}
+    <p className="review-status" role="status">{notice}</p>
+    {saved && <div className="review-result"><span><strong>{saved.title}</strong> · {saved.focus==='quality'?'质量':'数量'}</span>
       {enabled && <button onClick={()=>session.setReference({view:'review',label:saved.title,objectId:saved.id,revision:1})}>引用到对话</button>}
     </div>}
   </article>;
@@ -93,10 +94,10 @@ export default function Desk({user,logout}) {
   if (enabled===undefined) return <p>正在加载工作台…</p>;
   if (!enabled) return <main className="review-off"><a href="/workspace">返回账户</a><Review owner={user.id} enabled={false}/></main>;
   return <BrowserRouter><Shell api={api} allowed={allowed} storage={'workbench:'+user.id}
-    entries={entries} brand={small=>small?'W':'Workbench'}
-    account={<button onClick={logout}>{user.display_name} · 退出</button>}
-    renderPage={()=> <Review owner={user.id} enabled/>} describe={()=>({label:'核查单',id:'review'})}
+    entries={entries} brand={small=><span className="starter-logo"><b>W</b>{!small && 'Workbench'}</span>}
+    account={user.preview ? <span className="preview-label">本地演示 · 未连接平台</span> : <button onClick={logout}>{user.display_name} · 退出</button>}
+    renderPage={()=> <Review owner={user.id} preview={user.preview} enabled/>} describe={()=>({label:'核查单',id:'review'})}
     chat={<Suspense fallback={<p>正在加载助手…</p>}><Chat runtimeUrl="/api/workbench/runtime"
-        tool={Tool} suggestions={()=>[]} fallback={<p>助手暂时不可用</p>}/></Suspense>} team={null}/>
+        tool={Tool} suggestions={ref=>user.preview ? [ref?'生成这份单据的核查清单':'如何体验核查单？'] : []} fallback={<p>助手暂时不可用</p>}/></Suspense>} team={null}/>
   </BrowserRouter>;
 }

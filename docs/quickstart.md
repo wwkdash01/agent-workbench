@@ -1,40 +1,23 @@
-# 开发者快速开始
+# 从示例到自己的应用
 
-向交付人索取安装包、独立渠道提供的 SHA-256、已配置的开发环境地址和两个测试账号。平台运维提供专用前台、员工、可见的测试输入、测试部门及可用工具清单。部署方注入配置与独立空库。缺项先看[交接清单](operations.md)，不要索取管理员口令。
+在仓库根目录复制 `.env.example` 为 `.env`，执行 `docker compose up -d --build --wait`。打开 [本地核查单](http://127.0.0.1:18781/example)。本地页面左下角会显示「本地演示 · 未连接平台」。整个预览共用一个演示身份。
 
-## 从空目录启动
+## 改一项业务
 
-先核对摘要。使用 Python 3.12、Node 24 或 26。在允许访问依赖源的开发环境执行下列命令。安装步骤本身离线，不覆盖已有文件，无需 Git 和平台 CLI。
+1. 在 [Desk.jsx](../frontend/src/Desk.jsx) 修改核查对象的初始值。执行 `docker compose up -d --build --wait` 后刷新，检查新值。
+2. 按[核查单示例](../examples/review/README.md)替换表单、保存接口和工具。保留手工入口，先验证未启用助手时可以独立完成业务。
+3. 如要更换 URL，同时更新前端 [main.jsx](../frontend/src/main.jsx) 的入口判断、Desk 的路由白名单、后端 [main.py](../backend/workbench/main.py) 的直达路由。若保留演示，也同步修改 [demo.py](../backend/workbench/demo.py)。直接粘贴 URL 和刷新都应能进入同一页面。
 
-```sh
-shasum -a 256 agent-workbench.pyz
-python3.12 agent-workbench.pyz my-app
-cd my-app
-python3.12 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-(cd frontend && npm ci --ignore-scripts && VITE_WORKBENCH_PLATFORM_TABS=1 npm run build)
-.venv/bin/python -m uvicorn workbench.main:create_app --factory --host 127.0.0.1 --port 8000 --no-access-log
-```
+## 换成真实服务
 
-启动前由部署系统设置 WORKBENCH_CONFIG，指向后端可读的绝对路径。使用交付域名访问站点，回环端口供反代。RELEASE 记录版本。现有应用只复用公共组件时，在安装目录运行下列导出命令。选择新目录，导出会覆盖同名文件；只运行第二行可以核验已导出的文件。
+按[运维清单](operations.md)取得可用的配置和测试范围。另建应用库，启动[正式入口](configuration.md)，不要把平台凭据交给预览容器。平台侧服务独立部署。
 
-```sh
-python scripts/export.py --python "$HOST_PY" --ui "$HOST_UI"
-python scripts/export.py --python "$HOST_PY" --ui "$HOST_UI" --check
-```
+| 操作 | 如何确认 |
+| --- | --- |
+| 登录 `/workspace` | 再次登录同一账号，本地用户 ID 不变 |
+| 在 `/workbench/chat` 发一条消息 | DiOS 有对应轮次，刷新可见原回答 |
+| 保存并引用核查单，请助手读取标题 | 有一次真实的 `get_review` 调用，标题与原单一致 |
+| 明确要求已配置的员工立即核查 | `non1_delegate_work` 返回一份工作和轮次，核对实际派发记录 |
+| 用缺项样例触发求助 | 从待办答复，分别核对答复签收、执行恢复、成果与验收 |
 
-## 一页业务的最小验证
-
-1. 记录 T0 收包时间。打开 /workspace，用已分配的 HQIT 账号首次登录，记录 T1。可用自检组账号运行[只读自检](troubleshooting.md)。
-2. 打开 /workbench/chat，亲自发送“请用一句话说明可以怎样协助我”，记录真实流式首答 T2。首次需要授权时按界面连接，回到对话后自行确认下一步。
-3. 打开 /example，保存合成核查单。选择“引用到对话”，发送“请用 get_review 读取引用的核查单，只给出它的标题”。记录首个工具回执 T3。刷新同一标签，点击“读取记录”，确认读取的是本人已保存单据，记录 T4。示例仅在当前标签保存本人最近一笔标识。
-4. 按运维给出的测试范围发出明确委派，例如“让已登记的核查员工按指定输入核查当前单据，立即执行，交给我验收”。补齐必要的部门、员工和输入，核实一次 non1_delegate_work、一份工作、一轮派发，记录 T5。不要以演示文字推断执行成功。
-5. 切回业务页，等待测试员工真实求助。打开我的待办，核对工作、轮次与问题后回复，分别核实签收、恢复与交付，记录 T6。没有收到问题时查原工作，先确认测试夹具确有缺项。不要重复派发。
-
-## 换成自有业务
-
-开发者填三项业务信息，分别为页面路由与标签、业务对象标识及归属规则、工具契约。改动限于自己的业务文件。第一步在 frontend/src/Desk.jsx 的 entries、allowed 和 renderPage 接一页，主入口 main.jsx 和 workbench/main.py 同步登记需要直达的路由。第二步替换 workbench/example.py 中的手动读写、引用解析和归属复核。第三步接入[一项业务工具](tools.md)，使用默认待办、文字回复和验收。无需编写事件消费或 SSE。所需业务开发、等待与求助都计入耗时。T2 目标半个工作日，真实时长以日志为准。
-
-### 收件人与恢复
-
-默认由经核实的原派工人收件。业务可在宿主后端决定另一位符合资格的接收人。归属未核实时不向个人显示。管理员可按[运维说明](operations.md)在应用库受限核对。替代接收人看不到原始会话，只有本人获得业务权限和平台操作资格时才能提交。切回页面和打开待办会重新核验。
+未启用的能力可以跳过。联调遇到异常先查[诊断步骤](troubleshooting.md)，写入结果不明时先查原记录。

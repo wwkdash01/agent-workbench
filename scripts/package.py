@@ -20,7 +20,7 @@ def build(destination):
         ".dockerignore",
         ".gitignore",
         "README.md",
-        "requirements.txt",
+        "backend/requirements.txt", "compose.yaml", ".env.example", "README.en.md", "CONTRIBUTING.md", "CHANGELOG.md", "SECURITY.md", "frontend/tsconfig.json", "examples/review/README.md",
         "frontend/index.html",
         "frontend/package.json",
         "frontend/package-lock.json",
@@ -28,8 +28,8 @@ def build(destination):
         "scripts/export.py",
         "deploy.example.json",
     }
-    prefixes = ("workbench/", "agent_workbench/", "frontend/src/", "frontend/ui/", "docs/")
-    suffixes = (".py", ".md", ".jsx", ".js", ".tsx", ".ts", ".css")
+    prefixes = ("backend/workbench/", "backend/agent_workbench/", "frontend/src/", "frontend/ui/", "docs/")
+    suffixes = (".py", ".md", ".jsx", ".js", ".tsx", ".ts", ".css", ".png", ".svg")
     missing = allowed.difference(files)
     if missing:
         raise SystemExit("Commit all starter files before packaging.")

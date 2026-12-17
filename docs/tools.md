@@ -2,7 +2,7 @@
 
 ## 一项读取用例
 
-核查单工具以 get_review 为名。参数只含 id，值为已保存核查单的 UUID。成功返回 id、title、focus 三个字段，focus 是 quality 或 quantity。示例 HTTP 入口为同站 /mcp，协议为 Streamable HTTP。应用方在 workbench/example.py 的 register 注册工具，把同一个 read(uid,id) 给手工接口与工具使用。离开授权范围时统一拒绝，不返回记录存在性。
+核查单工具以 get_review 为名。参数只含 id，值为已保存核查单的 UUID。成功返回 id、title、focus 三个字段，focus 是 quality 或 quantity。示例 HTTP 入口为同站 /mcp，协议为 Streamable HTTP。应用方在 backend/workbench/example.py 的 register 注册工具，把同一个 read(uid,id) 给手工接口与工具使用。离开授权范围时统一拒绝，不返回记录存在性。
 
 1. 跟网关登记工具名、输入与回执。示例工具启用时由平台为每个合成主体生成独立的高熵随机令牌，至少 32 字符。runtime.review_token_hashes 的键为 HQIT sub，值是对应令牌的 SHA-256 小写十六进制。原值只由受信网关保管。示例静态映射只适合隔离试用，正式环境应替换为部署方提供的受限主体认证。用户与员工、管理和订阅身份不能混用。
 2. 人工保存单据后由 resolve 根据当前用户重新读取。引用上下文只保留已核验的 ID。真实前台调用工具时再次验证主体、应用资格和记录所有权。派工来源在服务端与当轮签名绑定，决不能相信工具入参中的 operator 或 owner。
